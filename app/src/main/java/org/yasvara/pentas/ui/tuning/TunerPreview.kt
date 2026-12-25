@@ -86,11 +86,11 @@ sealed interface TunerPreviewSpec {
     data class Luwes(
         val multiplier: Int,
         val extrapolate: Boolean,
-        val hudProtection: Boolean,
         val qualcommAfme: Boolean,
         val panelHz: Int = 120,
         val dynamic: Boolean = false,
         val targetFps: Int = 0,
+        val lowLatency: Boolean = false,
     ) : TunerPreviewSpec { override val key = PreviewKey.LUWES }
 
     @Immutable
@@ -392,19 +392,16 @@ private fun TunerPreviewSpec.meta(): PreviewMeta = when (this) {
         PreviewMeta(
             subsystem = "LUWES · FFXC #1",
             tag = "Live",
-            title = "Frame Generation & HUD Guard",
+            title = "Frame Generation",
             canvasPill = if (!active) "OFF · 60 FPS NATIVE"
-                else if (targetFps > 0) "${targetFps} FPS $modeLabel · ${if (hudProtection) "HUD LOCKED" else "HUD UNGUARDED"}"
-                else "${multiplier}× $modeLabel · ${if (hudProtection) "HUD LOCKED" else "HUD UNGUARDED"}",
+                else if (targetFps > 0) "${targetFps} FPS $modeLabel${if (lowLatency) " · LOW LAG" else ""}"
+                else "${multiplier}× $modeLabel${if (lowLatency) " · LOW LAG" else ""}",
             m1Label = "Cadence", m1Value = "$outFps fps",
-            m2Label = "HUD layer", m2Value = if (hudProtection) "Lapis split" else "Warps",
-            m3Label = "Latency", m3Value = if (!active) "0 ms" else if (extrapolate) "Low lag" else if (dynamic) "Adaptive" else "+1 frame",
-            warn = !extrapolate && !dynamic && active,
-            risk = !hudProtection && active,
-            desc = if (hudProtection)
-                "Lapis taps the 3D scene before UI passes so Luwes warps only 3D motion while keeping crosshairs and HUD razor-sharp."
-            else
-                "Without HUD protection, optical-flow vectors warp static UI elements along with the background, causing HUD ghosting.",
+            m2Label = "HUD layer", m2Value = "Lapis split",
+            m3Label = "Latency", m3Value = if (!active) "0 ms" else if (extrapolate || lowLatency) "Low lag" else if (dynamic) "Adaptive" else "+1 frame",
+            warn = !extrapolate && !dynamic && !lowLatency && active,
+            risk = false,
+            desc = "Lapis separates the 3D scene before UI passes so Luwes warps only 3D motion while keeping crosshairs and HUD razor-sharp.",
         )
     }
     is TunerPreviewSpec.Upscale -> PreviewMeta(
@@ -618,23 +615,19 @@ private fun DrawScope.drawLuwes(spec: TunerPreviewSpec.Luwes, t: Float, cs: Colo
         drawRoundRect(cs.primary, Offset(rx, ry), Size(24.dp.toPx(), 18.dp.toPx()), CornerRadius(5.dp.toPx()))
         drawRoundRect(cs.onPrimary, Offset(rx + 14.dp.toPx(), ry + 4.dp.toPx()), Size(6.dp.toPx(), 5.dp.toPx()), CornerRadius(2.dp.toPx()))
 
-        // HUD box (ghosts when unguarded)
+        // HUD box (always separated cleanly by Lapis)
         val hudW = 68.dp.toPx()
         val hudH = 26.dp.toPx()
         val hudX = w - pad - hudW - 8.dp.toPx()
         val hudY = stY + 8.dp.toPx()
-        val ghost = if (spec.multiplier > 0 && !spec.hudProtection) sin(t * 0.5f) * 7.dp.toPx() else 0f
-        if (abs(ghost) > 1f) {
-            drawRoundRect(cs.errorContainer.copy(alpha = 0.6f), Offset(hudX + ghost, hudY), Size(hudW, hudH), CornerRadius(6.dp.toPx()))
-        }
         drawRoundRect(cs.surfaceContainerLowest, Offset(hudX, hudY), Size(hudW, hudH), CornerRadius(6.dp.toPx()))
         drawRoundRect(
-            if (spec.hudProtection) cs.secondary else cs.error,
+            cs.secondary,
             Offset(hudX, hudY), Size(hudW, hudH), CornerRadius(6.dp.toPx()),
             style = Stroke(1.5.dp.toPx()),
         )
         drawRoundRect(
-            if (spec.hudProtection) cs.secondary else cs.error,
+            cs.secondary,
             Offset(hudX + 7.dp.toPx(), hudY + 15.dp.toPx()),
             Size(hudW * 0.6f, 5.dp.toPx()),
             CornerRadius(2.5.dp.toPx()),

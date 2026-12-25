@@ -6,6 +6,7 @@ package org.yasvara.pentas.luwes
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 
 /**
  * What Luwes is doing inside one game process, from the status page the process writes back
@@ -23,7 +24,13 @@ data class LuwesStatus(
     val presentedFps: Float,
     val afme: Boolean = false,
     val scene: Boolean = false,
+    val depth: Boolean = false,
+    val gameVel: Boolean = false,
+    val bypassed: Boolean = false,
+    val gpuNs: Long = 0L,
 ) {
+    val gpuMs: Float get() = gpuNs / 1_000_000f
+
     enum class State { OFF, WAITING, RUNNING, DECLINED }
 
     enum class Reason(val text: String) {
@@ -42,9 +49,13 @@ data class LuwesStatus(
         State.RUNNING -> buildString {
             append(if (vulkan) "Vulkan" else "GLES")
             append(" · ${LuwesSettings.fps(realFps)} → ${LuwesSettings.fps(presentedFps)} fps")
+            if (bypassed) append(" · bypassed")
             if (afme) append(" · Qualcomm")
+            if (depth) append(" · Depth")
+            if (gameVel) append(" · GameVel")
             if (scene) append(" · HUD-clean")
             if (paced) append(" · paced")
+            if (gpuNs > 0L) append(" · ${String.format(Locale.ROOT, "%.1f ms", gpuMs)}")
         }
     }
 
@@ -53,6 +64,9 @@ data class LuwesStatus(
         private const val OFFSET = 16
         private const val SOURCE_AFME = 5
         private const val FLAG_SCENE = 1
+        private const val FLAG_DEPTH = 4
+        private const val FLAG_GAME_VEL = 8
+        private const val FLAG_BYPASSED = 16
 
         /** Null for a page no Luwes ever wrote. */
         fun decode(page: ByteArray): LuwesStatus? {
@@ -61,6 +75,8 @@ data class LuwesStatus(
             if (b.getInt(0) != MAGIC) return null
             val state = State.entries.getOrNull(b.get(OFFSET).toInt()) ?: return null
             if (state == State.OFF && b.get(OFFSET + 2).toInt() == 0) return null
+            val flags = b.get(OFFSET + 28).toInt() and 0xff
+            val gpuNs = b.getInt(OFFSET + 32).toLong() and 0xffffffffL
             return LuwesStatus(
                 state = state,
                 reason = Reason.entries.getOrNull(b.get(OFFSET + 1).toInt()) ?: Reason.NONE,
@@ -72,7 +88,11 @@ data class LuwesStatus(
                 realFps = b.getFloat(OFFSET + 12),
                 presentedFps = b.getFloat(OFFSET + 16),
                 afme = b.get(OFFSET + 3).toInt() == SOURCE_AFME,
-                scene = b.get(OFFSET + 28).toInt() and FLAG_SCENE != 0,
+                scene = (flags and FLAG_SCENE) != 0,
+                depth = (flags and FLAG_DEPTH) != 0,
+                gameVel = (flags and FLAG_GAME_VEL) != 0,
+                bypassed = (flags and FLAG_BYPASSED) != 0,
+                gpuNs = gpuNs,
             )
         }
     }

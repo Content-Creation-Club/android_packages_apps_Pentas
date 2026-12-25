@@ -16,14 +16,14 @@ class LuwesSettingsTest {
 
     @Test
     fun encodesTheChannelSectionByteForByte() {
-        // framefx's channel_test decodes exactly these bytes as 3x, interpolate, HUD on.
+        // framefx's channel_test decodes exactly these bytes as 3x, interpolate.
         assertArrayEquals(
-            byteArrayOf(1, 3, 1, 1, 0, 0, 0, 0),
-            LuwesSettings(3, Mode.INTERPOLATE, hudProtection = true).encode(),
+            byteArrayOf(1, 3, 1, 0, 0, 0, 0, 0),
+            LuwesSettings(3, Mode.INTERPOLATE).encode(),
         )
         assertArrayEquals(
             byteArrayOf(1, 2, 0, 0, 0, 0, 0, 0),
-            LuwesSettings(2, Mode.EXTRAPOLATE, hudProtection = false).encode(),
+            LuwesSettings(2, Mode.EXTRAPOLATE).encode(),
         )
     }
 
@@ -31,8 +31,8 @@ class LuwesSettingsTest {
     fun luwesEngineIsFlagBit1() {
         // framefx reads bit 1 as kLuwesOwnEngine; clear is Qualcomm's AFME where it runs.
         assertArrayEquals(
-            byteArrayOf(1, 2, 0, 3, 0, 0, 0, 0),
-            LuwesSettings(2, Mode.EXTRAPOLATE, true, LuwesSettings.Engine.LUWES).encode(),
+            byteArrayOf(1, 2, 0, 2, 0, 0, 0, 0),
+            LuwesSettings(2, Mode.EXTRAPOLATE, LuwesSettings.Engine.LUWES).encode(),
         )
         assertEquals(LuwesSettings.Engine.QUALCOMM, LuwesSettings().engine)
     }
@@ -40,7 +40,7 @@ class LuwesSettingsTest {
     @Test
     fun offRemovesTheSection() {
         assertEquals(0, LuwesSettings().encode().size)
-        assertEquals(0, LuwesSettings(LuwesSettings.OFF, Mode.INTERPOLATE, false).encode().size)
+        assertEquals(0, LuwesSettings(LuwesSettings.OFF, Mode.INTERPOLATE).encode().size)
         assertFalse(LuwesSettings().on)
     }
 
@@ -48,54 +48,75 @@ class LuwesSettingsTest {
     fun everyValidSettingRoundTrips() {
         for (m in LuwesSettings.MIN..LuwesSettings.MAX) {
             for (mode in Mode.entries) {
-                for (hud in listOf(true, false)) {
-                    for (engine in LuwesSettings.Engine.entries) {
-                        val s = LuwesSettings(m, mode, hud, engine)
-                        assertTrue(s.on)
-                        assertEquals(s, LuwesSettings.decode(s.encode()))
-                    }
+                for (engine in LuwesSettings.Engine.entries) {
+                    val s = LuwesSettings(m, mode, engine)
+                    assertTrue(s.on)
+                    assertEquals(s, LuwesSettings.decode(s.encode()))
                 }
             }
         }
     }
 
     @Test
-    fun targetFpsAndDynamicRoundTrip() {
+    fun targetFpsCustomCadenceAndAdvancedFlagsRoundTrip() {
         val uncapped = LuwesSettings(
             multiplier = LuwesSettings.OFF,
             mode = Mode.DYNAMIC,
-            hudProtection = true,
             engine = LuwesSettings.Engine.QUALCOMM,
             pacing = LuwesSettings.PacingMode.TARGET_FPS,
             targetFps = 120,
             capReal = false,
         )
         assertTrue(uncapped.on)
-        assertArrayEquals(byteArrayOf(1, 0, 2, 5, 120, 0, 0, 0), uncapped.encode())
+        assertArrayEquals(byteArrayOf(1, 0, 2, 4, 120, 0, 0, 0), uncapped.encode())
         assertEquals(uncapped, LuwesSettings.decode(uncapped.encode()))
 
-        val capped = uncapped.copy(capReal = true, targetFps = 90)
-        assertArrayEquals(byteArrayOf(1, 0, 2, 13, 90, 0, 0, 0), capped.encode())
+        val capped = uncapped.copy(
+            capReal = true,
+            targetFps = 90,
+            minFps = 25,
+            quality = LuwesSettings.Quality.CLEAN,
+            surfaceHz = 120,
+        )
+        assertArrayEquals(byteArrayOf(1, 0, 2, 12, 90, 25, 1, 120), capped.encode())
         assertEquals(capped, LuwesSettings.decode(capped.encode()))
+
+        val custom = LuwesSettings(
+            multiplier = 3,
+            mode = Mode.INTERPOLATE,
+            engine = LuwesSettings.Engine.QUALCOMM,
+            pacing = LuwesSettings.PacingMode.CUSTOM,
+            targetFps = 40,
+            capReal = true,
+            lowLatency = true,
+            presentMode = LuwesSettings.PresentMode.MAILBOX,
+            minFps = 25,
+            quality = LuwesSettings.Quality.PERFORMANCE,
+            surfaceHz = 120,
+        )
+        assertTrue(custom.on)
+        assertEquals(custom, LuwesSettings.decode(custom.encode()))
     }
 
     @Test
     fun anythingMalformedDecodesAsOff() {
-        val good = byteArrayOf(1, 4, 0, 1, 0, 0, 0, 0)
-        assertEquals(LuwesSettings(4, Mode.EXTRAPOLATE, true), LuwesSettings.decode(good))
+        val good = byteArrayOf(1, 4, 0, 0, 0, 0, 0, 0)
+        assertEquals(LuwesSettings(4, Mode.EXTRAPOLATE), LuwesSettings.decode(good))
         val cases = listOf(
             null,
             ByteArray(0),
             good.copyOf(7),
             good.copyOf(9),
-            good.copyOf().also { it[0] = 2 },  // major
-            good.copyOf().also { it[1] = 1 },  // multiplier below 2
-            good.copyOf().also { it[1] = 5 },  // multiplier above 4
-            good.copyOf().also { it[2] = 3 },  // unknown mode
-            good.copyOf().also { it[3] = 16 }, // unknown flag
-            good.copyOf().also { it[3] = 8 },  // capReal without target pacing
-            good.copyOf().also { it[4] = 60 }, // targetFps in multiplier mode
-            good.copyOf().also { it[7] = 1 },  // reserved
+            good.copyOf().also { it[0] = 2 },   // major
+            good.copyOf().also { it[1] = 1 },   // multiplier below 2
+            good.copyOf().also { it[1] = 5 },   // multiplier above 4
+            good.copyOf().also { it[2] = 3 },   // unknown mode
+            good.copyOf().also { it[3] = 128.toByte() }, // unknown flag
+            good.copyOf().also { it[3] = 8 },   // capReal without baseFps
+            good.copyOf().also { it[4] = 60 },  // targetFps in uncapped multiplier mode
+            good.copyOf().also { it[5] = 10 },  // minFps too low
+            good.copyOf().also { it[6] = 3 },   // invalid quality
+            good.copyOf().also { it[7] = 10 },  // surfaceHz too low
         )
         for (bytes in cases) assertFalse(LuwesSettings.decode(bytes).on)
     }
