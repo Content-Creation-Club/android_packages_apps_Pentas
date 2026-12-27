@@ -89,9 +89,24 @@ class Pentas : Hilt_Pentas() {
         }
     }
 
+    fun evictCachesIfNoUi() {
+        if (startedActivities == 0) {
+            banners.evictAll()
+            icons.clear()
+        }
+    }
+
+    fun evictBannersIfNoUi() {
+        if (startedActivities == 0) {
+            banners.evictAll()
+        }
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+        if (level >= TRIM_MEMORY_UI_HIDDEN ||
+            (startedActivities == 0 && level >= TRIM_MEMORY_RUNNING_LOW)
+        ) {
             banners.evictAll()
             icons.clear()
         }

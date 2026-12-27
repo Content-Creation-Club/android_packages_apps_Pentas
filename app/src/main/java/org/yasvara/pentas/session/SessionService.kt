@@ -182,6 +182,7 @@ class SessionService : Hilt_SessionService() {
         session.start(pkg, mode)
         if (mode == SidebarMode.MODE_VIDEO && !wasVideo) {
             ioExecutor.execute { perApp.applySession(pkg, isGame = false) }
+            (application as? Pentas)?.evictBannersIfNoUi()
         } else if (wasVideo && mode != SidebarMode.MODE_VIDEO) {
             ioExecutor.execute { perApp.clearSession(pkg) }
         }
@@ -200,6 +201,7 @@ class SessionService : Hilt_SessionService() {
         fps.reset()
         session.stop()
         publish(null, SidebarMode.MODE_NONE)
+        (application as? Pentas)?.evictCachesIfNoUi()
     }
 
     private fun recordStats(on: Boolean) {
