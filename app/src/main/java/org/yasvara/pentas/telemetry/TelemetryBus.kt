@@ -21,7 +21,6 @@ import kotlinx.coroutines.launch
 import org.yasvara.pentas.device.DeviceProfile
 import org.yasvara.pentas.device.DeviceProfiles
 import org.yasvara.pentas.overlay.monitor.ProcessUsage
-import org.yasvara.pentas.thermal.KernelNodeIO
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -123,7 +122,7 @@ class TelemetryBus @Inject constructor(
     private var job: Job? = null
 
     // Fallback state (only touched if `pantaud` service is unavailable).
-    private val profile: DeviceProfile by lazy { DeviceProfiles.get(context) }
+    private val profile: DeviceProfile by lazy { DeviceProfiles.detect() }
     private val am by lazy { context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager }
     private var statPrimed = false
     private var prevAggTotal = 0L
@@ -397,7 +396,9 @@ class TelemetryBus @Inject constructor(
             thermalHeadroomReduced = cpuCeiling || gpuCeiling,
             ddrTempC = ddrTemp,
             batteryTempC = batTemp, batteryPowerW = powerW,
-            batteryCapacity = cap, batteryCharging = curUa < 0L,
+            batteryCapacity = cap,
+            batteryCharging = profile.batteryStatusPath?.let { KernelNodeIO.read(it) }
+                ?.equals("Charging", ignoreCase = true) ?: (curUa < 0L),
             ramTotalGb = totalGb, ramUsedGb = usedGb,
             ramPct = if (totalGb > 0f) (usedGb / totalGb * 100f).coerceIn(0f, 100f) else 0f,
             swapTotalGb = swapTotal, swapUsedGb = swapUsed,

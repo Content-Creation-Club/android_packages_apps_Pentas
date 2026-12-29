@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.*
 import dagger.hilt.android.AndroidEntryPoint
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
 import org.yasvara.pentas.data.fpsstats.FpsStatsSession
+import org.yasvara.pentas.data.fpsstats.PerformanceSample
 import org.yasvara.pentas.data.fpsstats.ThreadSnapshot
 import java.text.SimpleDateFormat
 import java.util.*
@@ -118,7 +119,6 @@ fun FpsStatsDetailScreen(
                 platform = session.platform,
                 model = session.model,
                 osVersion = session.osVersion,
-                profile = session.thermalProfile.take(8),
             )
 
             // ── Session Info ──
@@ -213,60 +213,32 @@ fun FpsStatsDetailScreen(
                 }
             }
 
-            // ── Chart 4: CPU Usage (%) per cluster ──
-            ChartCard(
-                title = "CPU Usage(%)",
-                rightTitle = "Chart Options",
-                rightTitleColor = ChartBlue,
-            ) {
-                val totalCpu = session.samples.map { it.cpuUsageTotal }
-                val cluster0 = session.samples.map { it.cpuUsagePerCluster.getOrNull(0) ?: 0f }
-                val cluster1 = session.samples.map { it.cpuUsagePerCluster.getOrNull(1) ?: 0f }
-                val cluster2 = session.samples.map { it.cpuUsagePerCluster.getOrNull(2) ?: 0f }
-                val cluster3 = session.samples.map { it.cpuUsagePerCluster.getOrNull(3) ?: 0f }
-
-                TimeSeriesChart(
-                    lines = listOf(
-                        ChartLine(totalCpu, ChartBlue, "Total"),
-                        ChartLine(cluster0, ChartMagenta, "CPU 0~1"),
-                        ChartLine(cluster1, ChartCyan, "CPU 2~4"),
-                        ChartLine(cluster2, ChartGreen, "CPU 5~6"),
-                        ChartLine(cluster3, ChartOrange, "CPU 7"),
-                    ),
-                    durationSec = session.durationSec,
-                    yMin = 0f,
-                    yMax = 100f,
-                    height = 200.dp,
-                )
+            val usageLines = remember(session) {
+                listOf(ChartLine(session.samples.map { it.cpuUsageTotal }, ChartBlue, "Total")) +
+                    clusterLines(session.samples, frequency = false)
+            }
+            if (session.samples.isNotEmpty()) {
+                ChartCard(title = "CPU Usage (%)") {
+                    TimeSeriesChart(
+                        lines = usageLines,
+                        durationSec = session.durationSec,
+                        height = 200.dp,
+                    )
+                }
             }
 
-            // ── Chart 5: CPU Frequency (MHz) per cluster ──
-            ChartCard(
-                title = "CPU Frequency(MHz)",
-                rightTitle = "Chart Options",
-                rightTitleColor = ChartBlue,
-            ) {
-                val freq0 = session.samples.map { (it.cpuFreqPerCluster.getOrNull(0) ?: 0).toFloat() }
-                val freq1 = session.samples.map { (it.cpuFreqPerCluster.getOrNull(1) ?: 0).toFloat() }
-                val freq2 = session.samples.map { (it.cpuFreqPerCluster.getOrNull(2) ?: 0).toFloat() }
-                val freq3 = session.samples.map { (it.cpuFreqPerCluster.getOrNull(3) ?: 0).toFloat() }
-
-                val allFreqs = freq0 + freq1 + freq2 + freq3
-                val maxFreq = (allFreqs.maxOrNull() ?: 2100f) * 1.1f
-
-                TimeSeriesChart(
-                    lines = listOf(
-                        ChartLine(freq0, ChartMagenta, "CPU 0~1"),
-                        ChartLine(freq1, ChartCyan, "CPU 2~4"),
-                        ChartLine(freq2, ChartGreen, "CPU 5~6"),
-                        ChartLine(freq3, ChartOrange, "CPU 7"),
-                    ),
-                    durationSec = session.durationSec,
-                    yMin = 0f,
-                    yMax = maxFreq.coerceAtLeast(2200f),
-                    ySteps = 6,
-                    height = 200.dp,
-                )
+            val frequencyLines = remember(session) { clusterLines(session.samples, frequency = true) }
+            if (frequencyLines.isNotEmpty()) {
+                ChartCard(title = "CPU Frequency (MHz)") {
+                    val peak = frequencyLines.maxOf { line -> line.values.maxOf { it ?: 0f } }
+                    TimeSeriesChart(
+                        lines = frequencyLines,
+                        durationSec = session.durationSec,
+                        yMax = peak * 1.1f,
+                        ySteps = 6,
+                        height = 200.dp,
+                    )
+                }
             }
 
             // ── Chart 6: GPU Frequency + Usage (dual-axis) ──
@@ -429,6 +401,24 @@ fun FpsStatsDetailScreen(
             // Bottom spacer
             Spacer(modifier = Modifier.height(48.dp))
         }
+    }
+}
+
+private val clusterColors = listOf(ChartMagenta, ChartCyan, ChartGreen, ChartOrange, ChartRed, ChartWhite)
+
+// Recordings store clusters by index, without core IDs. Keep each sample at its original time.
+private fun clusterLines(samples: List<PerformanceSample>, frequency: Boolean): List<ChartLine> {
+    fun PerformanceSample.readings(): List<Number> = if (frequency) cpuFreqPerCluster else cpuUsagePerCluster
+
+    val count = samples.maxOfOrNull { it.readings().size } ?: return emptyList()
+    return (0 until count).mapNotNull { index ->
+        val values = samples.map { sample ->
+            // A zero frequency means no readable clock. Zero utilization is a valid sample.
+            sample.readings().getOrNull(index)?.toFloat()?.takeIf { !frequency || it > 0f }
+        }
+        if (values.all { it == null }) return@mapNotNull null
+        val color = clusterColors.getOrElse(index) { Color.hsv((index * 137.5f) % 360f, 0.65f, 1f) }
+        ChartLine(values, color, "Cluster ${index + 1}")
     }
 }
 

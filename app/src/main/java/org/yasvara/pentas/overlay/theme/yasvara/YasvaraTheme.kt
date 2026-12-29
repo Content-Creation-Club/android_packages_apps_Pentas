@@ -31,7 +31,7 @@ class YasvaraTheme @Inject constructor() : GamebarTheme {
     override val id = "yasvara"
     override val name = "Yasvara M3E"
     override val tag = "Default · Expressive"
-    override val description = "320dp Panel + 52dp Rail, 4 morphing live tiles, Thermal Switcher, M3 Expressive motion."
+    override val description = "320dp Panel + 52dp Rail, 4 morphing live tiles, Game Mode, M3 Expressive motion."
     override val signatureAccent = Color(0xFF7DD3FC)
     override val iconRes = R.drawable.ic_brand_yasvara
     override val sortOrder = 0

@@ -41,7 +41,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,31 +56,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import dagger.hilt.android.EntryPointAccessors
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.kit.num
 import org.yasvara.pentas.ui.theme.PentasTheme
-import org.yasvara.pentas.ui.tuning.TuningDeps
 import java.util.Locale
 
-/**
- * Full-screen immersive Touch Lab 2.0 / Touch Debugger.
- * Uses `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, hidden transient system bars, and a pure-GPU
- * OpenGL ES 3.0 [TouchDebuggerGlView] on a dedicated GL thread so every pixel from `0` to
- * `W-1` / `H-1` receives unobstructed nanosecond + historical [android.view.MotionEvent] delivery
- * at locked display VSYNC with zero main-thread draw overhead.
- */
+/** Full-screen gesture diagnostics using the motion events Android delivers to this view. */
 class TouchDebuggerActivity : ComponentActivity() {
 
-    private lateinit var touchManager: GameTouchModeManager
-    private var targetPackage: String? = null
-    private val selectedRateHz = mutableIntStateOf(GameTouchModeManager.REPORT_RATE_GAME)
-    private val selectedProfile = mutableStateOf(GameTouchModeManager.ThpDspProfile.BALANCED)
     private var glView: TouchDebuggerGlView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,44 +80,13 @@ class TouchDebuggerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
 
-        val deps = EntryPointAccessors.fromApplication(applicationContext, TuningDeps::class.java)
-        touchManager = deps.touch()
-        targetPackage = intent.getStringExtra(EXTRA_PACKAGE)
-
-        val initialRate = targetPackage?.let { touchManager.scanRateHz(it) }
-            ?: touchManager.targetScanRateHz.intValue.takeIf { it >= 240 }
-            ?: GameTouchModeManager.REPORT_RATE_GAME
-        selectedRateHz.intValue = initialRate
-        selectedProfile.value = targetPackage?.let { touchManager.thpProfile(it) }
-            ?: touchManager.thpDspProfile.value
-
         setContent {
             PentasTheme {
                 TouchDebuggerScreen(
-                    touchManager = touchManager,
-                    selectedRateHz = selectedRateHz.intValue,
-                    selectedProfile = selectedProfile.value,
                     onGlViewCreated = { view -> glView = view },
-                    onSelectRate = { hz ->
-                        selectedRateHz.intValue = hz
-                        touchManager.applyLabScanRate(hz, targetPackage)
-                    },
-                    onSelectProfile = { profile ->
-                        selectedProfile.value = profile
-                        touchManager.applyLabThpProfile(profile, targetPackage)
-                    },
                     onExit = { finish() },
                 )
             }
-        }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        touchManager.refreshTransport()
-        if (touchManager.isAvailable) {
-            touchManager.applyLabScanRate(selectedRateHz.intValue, targetPackage)
-            touchManager.applyLabThpProfile(selectedProfile.value, targetPackage)
         }
     }
 
@@ -144,11 +98,6 @@ class TouchDebuggerActivity : ComponentActivity() {
     override fun onPause() {
         glView?.onPause()
         super.onPause()
-    }
-
-    override fun onStop() {
-        touchManager.releaseLabOverride()
-        super.onStop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -164,11 +113,8 @@ class TouchDebuggerActivity : ComponentActivity() {
     }
 
     companion object {
-        const val EXTRA_PACKAGE = "package_name"
-
-        fun start(context: Context, pkg: String? = null) {
+        fun start(context: Context) {
             val intent = Intent(context, TouchDebuggerActivity::class.java).apply {
-                if (pkg != null) putExtra(EXTRA_PACKAGE, pkg)
                 if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -176,39 +122,13 @@ class TouchDebuggerActivity : ComponentActivity() {
     }
 }
 
-private enum class RateBadge { NONE, REC, EXP }
-
-private data class LabRatePreset(
-    val hz: Int,
-    val label: String,
-    val badge: RateBadge = RateBadge.NONE,
-)
-
-private val CORE_RATE_PRESETS = listOf(
-    LabRatePreset(240, "240"),
-    LabRatePreset(480, "480"),
-    LabRatePreset(960, "960"),
-    LabRatePreset(1920, "1920"),
-)
-
-private val ULTRA_RATE_PRESETS = listOf(
-    LabRatePreset(3840, "4K", badge = RateBadge.NONE),
-    LabRatePreset(7680, "8K", badge = RateBadge.REC),
-    LabRatePreset(15360, "16K", badge = RateBadge.EXP),
-)
-
 private val HudEmerald = Color(0xFF34F5A4)
 private val HudAmber = Color(0xFFFFC145)
 private val HudCoral = Color(0xFFFF6B81)
 
 @Composable
 private fun TouchDebuggerScreen(
-    touchManager: GameTouchModeManager,
-    selectedRateHz: Int,
-    selectedProfile: GameTouchModeManager.ThpDspProfile,
     onGlViewCreated: (TouchDebuggerGlView) -> Unit,
-    onSelectRate: (Int) -> Unit,
-    onSelectProfile: (GameTouchModeManager.ThpDspProfile) -> Unit,
     onExit: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -218,11 +138,6 @@ private fun TouchDebuggerScreen(
     var showGrid by remember { mutableStateOf(true) }
     var showDots by remember { mutableStateOf(true) }
     var hudHidden by remember { mutableStateOf(false) }
-    var ossSupported by remember { mutableStateOf(true) }
-
-    LaunchedEffect(touchManager.isAvailable) {
-        ossSupported = withContext(Dispatchers.IO) { touchManager.supportsOssThpInterpolation }
-    }
 
     // Throttled 15 Hz HUD telemetry poll — zero Compose recomposition storms on MotionEvent!
     LaunchedEffect(glViewRef) {
@@ -292,7 +207,6 @@ private fun TouchDebuggerScreen(
                     CollapsedHudFab(
                         liveHz = metrics.liveHz,
                         gpuFps = metrics.gpuFps,
-                        selectedRateHz = selectedRateHz,
                         stallCount = metrics.stallCount,
                         hudGlass = hudGlass,
                         hudOutline = hudOutline,
@@ -304,22 +218,10 @@ private fun TouchDebuggerScreen(
                 } else {
                     ExpandedHudCapsule(
                         metrics = metrics,
-                        touchManager = touchManager,
-                        selectedRateHz = selectedRateHz,
-                        selectedProfile = selectedProfile,
-                        ossSupported = ossSupported,
                         showGrid = showGrid,
                         showDots = showDots,
                         hudGlass = hudGlass,
                         hudOutline = hudOutline,
-                        onSelectRate = { hz ->
-                            haptics.play(HapticToken.ChipSelect)
-                            onSelectRate(hz)
-                        },
-                        onSelectProfile = { profile ->
-                            haptics.play(HapticToken.ChipSelect)
-                            onSelectProfile(profile)
-                        },
                         onToggleGrid = {
                             haptics.play(HapticToken.TapLight)
                             showGrid = !showGrid
@@ -352,7 +254,6 @@ private fun TouchDebuggerScreen(
 private fun CollapsedHudFab(
     liveHz: Int,
     gpuFps: Int,
-    selectedRateHz: Int,
     stallCount: Int,
     hudGlass: Color,
     hudOutline: Color,
@@ -382,7 +283,7 @@ private fun CollapsedHudFab(
                 .background(if (liveHz > 0) HudEmerald else cs.primary),
         )
         Text(
-            text = if (liveHz > 0) "$liveHz Hz" else "$selectedRateHz Hz",
+            text = if (liveHz > 0) "$liveHz Hz" else "— Hz",
             style = num(12.5.sp, 700),
             color = cs.primary,
         )
@@ -411,16 +312,10 @@ private fun CollapsedHudFab(
 @Composable
 private fun ExpandedHudCapsule(
     metrics: TouchLabMetrics,
-    touchManager: GameTouchModeManager,
-    selectedRateHz: Int,
-    selectedProfile: GameTouchModeManager.ThpDspProfile,
-    ossSupported: Boolean,
     showGrid: Boolean,
     showDots: Boolean,
     hudGlass: Color,
     hudOutline: Color,
-    onSelectRate: (Int) -> Unit,
-    onSelectProfile: (GameTouchModeManager.ThpDspProfile) -> Unit,
     onToggleGrid: () -> Unit,
     onToggleDots: () -> Unit,
     onClear: () -> Unit,
@@ -440,7 +335,7 @@ private fun ExpandedHudCapsule(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        // Row 1: Hero tabular-numeral LIVE & PEAK Hz + AVG Δt + HAL/Fingers
+        // Row 1: Hero tabular-numeral LIVE & PEAK Hz + AVG Δt + fingers
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -490,36 +385,6 @@ private fun ExpandedHudCapsule(
                             text = fpsText,
                             style = num(9.5.sp, 700),
                             color = fpsColor,
-                        )
-                    }
-                    if (touchManager.isAvailable) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(cs.primaryContainer.copy(alpha = 0.85f))
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = "HAL ${touchManager.reportRateHz.intValue}",
-                                style = num(9.5.sp, 700),
-                                color = cs.onPrimaryContainer,
-                            )
-                        }
-                    }
-                    val transport = touchManager.activeTransport.value
-                    val isShm = transport == GameTouchModeManager.TRANSPORT_SHM
-                    val transportColor = if (isShm) HudEmerald else HudAmber
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(transportColor.copy(alpha = 0.16f))
-                            .border(0.75.dp, transportColor.copy(alpha = 0.45f), CircleShape)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = transport,
-                            style = label(9.sp, 800),
-                            color = transportColor,
                         )
                     }
                 }
@@ -675,61 +540,6 @@ private fun ExpandedHudCapsule(
             overflow = TextOverflow.Ellipsis,
         )
 
-        // Row 4 & 5: Core + Ultra-Rate (4K / 8K REC / 16K EXP) preset chips + DSP profile selector
-        if (touchManager.isAvailable) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    CORE_RATE_PRESETS.forEach { preset ->
-                        M3eRateChip(
-                            text = preset.label,
-                            active = selectedRateHz == preset.hz,
-                            badge = preset.badge,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectRate(preset.hz) },
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ULTRA_RATE_PRESETS.forEach { preset ->
-                        M3eRateChip(
-                            text = preset.label,
-                            active = selectedRateHz == preset.hz,
-                            badge = preset.badge,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectRate(preset.hz) },
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    GameTouchModeManager.ThpDspProfile.entries.forEach { profile ->
-                        M3eActionChip(
-                            text = profile.label,
-                            active = selectedProfile == profile,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectProfile(profile) },
-                        )
-                    }
-                }
-            }
-            if (touchManager.ossThpFallbackActive.value || (!ossSupported && selectedRateHz > 480)) {
-                Text(
-                    text = "Stock HAL fallback (480 Hz)",
-                    style = label(9.5.sp, 600),
-                    color = HudAmber,
-                )
-            }
-        }
-
-        // Row 6: Compact M3E action chips
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -847,96 +657,6 @@ private fun TelemetryPill(
                     style = label(7.5.sp, 600),
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 0.5.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun M3eRateChip(
-    text: String,
-    active: Boolean,
-    badge: RateBadge,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val isExp = badge == RateBadge.EXP
-    val isRec = badge == RateBadge.REC
-    val corner by animateDpAsState(
-        targetValue = if (active) 20.dp else 10.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
-        label = "RateChipCorner",
-    )
-    val bg by animateColorAsState(
-        targetValue = when {
-            active && isExp -> cs.tertiaryContainer
-            active -> cs.primaryContainer
-            badge != RateBadge.NONE -> cs.surfaceContainerHighest.copy(alpha = 0.72f)
-            else -> cs.surfaceContainerHighest.copy(alpha = 0.62f)
-        },
-        label = "RateChipBg",
-    )
-    val fg by animateColorAsState(
-        targetValue = when {
-            active && isExp -> cs.onTertiaryContainer
-            active -> cs.onPrimaryContainer
-            else -> cs.onSurface
-        },
-        label = "RateChipFg",
-    )
-    val shape = RoundedCornerShape(corner)
-
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(bg)
-            .then(
-                if (active) {
-                    Modifier.border(
-                        1.dp,
-                        when {
-                            isExp -> cs.tertiary.copy(alpha = 0.65f)
-                            isRec -> HudEmerald.copy(alpha = 0.65f)
-                            else -> cs.primary.copy(alpha = 0.65f)
-                        },
-                        shape,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = text,
-            style = num(11.sp, 700),
-            color = fg,
-            maxLines = 1,
-        )
-        if (badge != RateBadge.NONE) {
-            val badgeAccent = if (isRec) HudEmerald else HudAmber
-            val badgeLabel = if (isRec) "REC" else "EXP"
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(
-                        if (active && isExp) cs.tertiary.copy(alpha = 0.24f) else badgeAccent.copy(alpha = 0.18f),
-                    )
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-            ) {
-                Text(
-                    text = badgeLabel,
-                    style = label(7.5.sp, 800),
-                    color = if (active && isExp) cs.onTertiaryContainer else badgeAccent,
-                    maxLines = 1,
                 )
             }
         }

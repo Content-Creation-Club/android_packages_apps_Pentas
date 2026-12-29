@@ -51,7 +51,7 @@ class InstalledAppsRepository @Inject constructor(
         val out = ArrayList<AppRef>(resolveInfos.size)
         for (ri in resolveInfos) {
             val pkg = ri.activityInfo.packageName
-            if (!seen.add(pkg)) continue
+            if (pkg == context.packageName || !seen.add(pkg)) continue
             val flags = ri.activityInfo.applicationInfo?.flags ?: 0
             out.add(
                 AppRef(

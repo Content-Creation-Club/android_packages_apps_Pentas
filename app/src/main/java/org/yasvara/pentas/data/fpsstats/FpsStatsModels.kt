@@ -75,7 +75,6 @@ data class FpsStatsSession(
     val platform: String,
     val model: String,
     val osVersion: String,
-    val thermalProfile: String,
     val samples: List<PerformanceSample>,
     val threadSnapshots: List<ThreadSnapshot>,
     val summary: SessionSummary,

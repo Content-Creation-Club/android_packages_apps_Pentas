@@ -70,16 +70,22 @@ import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.SwitchRow
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.theme.PentasTheme
-import org.yasvara.pentas.device.DeviceSupport
 import org.yasvara.pentas.device.PlatformSupport
 
-/** The game and video lists: which apps open the sidebar, and what bypass charging follows. */
+/** Choose the apps that open the game or video sidebar. */
 class AppListsActivity : ComponentActivity() {
+    private val resumeTick = mutableIntStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick.intValue++
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val kind = if (intent.getStringExtra(EXTRA_KIND) == AppKind.VIDEO.name) AppKind.VIDEO else AppKind.GAME
-        setContent { PentasTheme { AppListsScreen(kind, ::finish) } }
+        setContent { PentasTheme { AppListsScreen(kind, resumeTick.intValue, ::finish) } }
     }
 
     companion object {
@@ -103,7 +109,7 @@ interface AppListsDeps {
 private data class Snapshot(val rows: List<AppLists.Row> = emptyList(), val state: AppListState = AppListState())
 
 @Composable
-private fun AppListsScreen(initial: AppKind, finish: () -> Unit) {
+private fun AppListsScreen(initial: AppKind, resumeRevision: Int, finish: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val deps = remember { EntryPointAccessors.fromApplication(ctx.applicationContext, AppListsDeps::class.java) }
@@ -115,7 +121,7 @@ private fun AppListsScreen(initial: AppKind, finish: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var filterQuery by rememberSaveable { mutableStateOf("") }
 
-    val snap by produceState(Snapshot(), rev) {
+    val snap by produceState(Snapshot(), rev, resumeRevision) {
         value = withContext(Dispatchers.IO) { Snapshot(lists.rows(), lists.state()) }
     }
     val set = { pkg: String, kind: AppKind -> lists.setKind(pkg, kind); rev++ }
@@ -239,11 +245,8 @@ private fun AppListsScreen(initial: AppKind, finish: () -> Unit) {
         }
 
         Text(
-            if (tab == AppKind.GAME) {
-                if (DeviceSupport.bypassCharging) "Games open the game sidebar. Bypass charging set to Games runs while one is in front."
-                else "Games open the game sidebar."
-            }
-            else "Video and music apps open the video sidebar. Bypass charging set to Games + video also runs for them.",
+            if (tab == AppKind.GAME) "Games open the game sidebar."
+            else "Video and music apps open the video sidebar.",
             Modifier.padding(start = 4.dp, top = 8.dp),
             style = label(11.5.sp),
             color = cs.onSurfaceVariant,

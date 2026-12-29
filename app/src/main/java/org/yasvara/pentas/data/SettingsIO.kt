@@ -5,17 +5,12 @@
 package org.yasvara.pentas.data
 
 import android.content.Context
-import android.os.SystemProperties
 import android.os.UserHandle
 import android.provider.Settings
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Shared low-level I/O for Settings.System + system properties.
- * Single tested path for all per-app JSON stores.
- */
 @Singleton
 class SettingsIO @Inject constructor(
     @ApplicationContext private val ctx: Context,
@@ -30,15 +25,6 @@ class SettingsIO @Inject constructor(
             Settings.System.putStringForUser(resolver, key, json, UserHandle.USER_CURRENT)
         }
     }
-
-    fun setProp(name: String, value: String) {
-        runCatching { SystemProperties.set(name, value) }
-    }
-
-    fun readPropLong(name: String, default: Long = 0L): Long =
-        runCatching { SystemProperties.getLong(name, default) }.getOrDefault(default)
-
-    // ── Per-app JSON convenience (delegates to PerAppJson) ──
 
     fun putPerApp(key: String, pkg: String, value: Any?) {
         write(key, PerAppJson.put(read(key), pkg, value))

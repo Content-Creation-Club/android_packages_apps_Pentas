@@ -8,7 +8,6 @@
         <permission name="org.yasvara.pentas.permission.READ_PROCESSES" />
         <permission name="android.permission.GET_TASKS" />
         <permission name="android.permission.REAL_GET_TASKS" />
-        <permission name="android.permission.SET_ACTIVITY_WATCHER" />
         <permission name="android.permission.INTERACT_ACROSS_USERS" />
         <permission name="android.permission.QUERY_ALL_PACKAGES" />
         <permission name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -27,7 +26,6 @@
         <permission name="android.permission.BLUETOOTH_PRIVILEGED" />
         <permission name="android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS" />
         <permission name="android.permission.PACKAGE_USAGE_STATS" />
-        <permission name="android.permission.CAPTURE_AUDIO_OUTPUT" />
         <permission name="yasvara.permission.MANAGE_SWARA" />
     </privapp-permissions>
 </permissions>

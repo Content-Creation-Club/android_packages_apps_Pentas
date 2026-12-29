@@ -9,7 +9,6 @@ import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,11 +66,10 @@ import org.yasvara.pentas.overlay.theme.FloatingAppDockColumn
 import org.yasvara.pentas.overlay.theme.GamebarTheme
 import org.yasvara.pentas.overlay.theme.ThemeQuickSwitcherOverlay
 import org.yasvara.pentas.overlay.theme.ThemeTileIcon
-import org.yasvara.pentas.overlay.theme.applyTierThermal
-import org.yasvara.pentas.overlay.theme.currentThermalTier
+import org.yasvara.pentas.overlay.theme.tierModes
+import org.yasvara.pentas.overlay.theme.tierNames
 import org.yasvara.pentas.overlay.theme.formatWatts
 import org.yasvara.pentas.overlay.theme.openGameSettings
-import org.yasvara.pentas.overlay.theme.rememberBypassCharging
 import org.yasvara.pentas.overlay.theme.themeAccent
 import org.yasvara.pentas.overlay.theme.themePanelAlpha
 import org.yasvara.pentas.overlay.theme.unifiedOverlayTiles
@@ -93,9 +90,9 @@ import kotlin.math.sin
  *   - Outer `60dp`/`54dp` full-capsule (`30dp` radius) nav bar: 3 vertical tabs (Perf / Tools / Me) + circular quick apps
  *   - Inner `266dp x 336dp` (`20dp` radius) main panel
  * - Tab 1 (Performance): `HYPERBOOST` horizon arc + dual symmetrical FPS & Network tachometer dials + center Battery
- *   + 3-mode sliding pill (`Power saving #77DBDB` / `Balanced #7DDB1F` / `Pro Gamer #FA4F00`) + enhancement rows
+ *   + 3-mode sliding pill (`Battery saver #77DBDB` / `Standard #7DDB1F` / `Performance #FA4F00`) + enhancement rows
  * - Tab 2 (Tools): 3-col compact perf bar + `36dp` `#A5FFFFFF` brightness pill w/ integrated lock + 3-col `66dp` inverted tiles
- * - Tab 3 (Me): Pentas session summary, bypass charging, record, widgets, theme switcher & settings
+ * - Tab 3 (Me): Pentas session summary, record, widgets, theme switcher & settings
  */
 @Singleton
 class ColorOsTheme @Inject constructor() : GamebarTheme {
@@ -113,7 +110,6 @@ class ColorOsTheme @Inject constructor() : GamebarTheme {
     override fun Render(mode: Int, onLeft: Boolean, close: () -> Unit) {
         OplusGameAssistantSurface(
             brandWordmark = "HYPERBOOST",
-            hdrFeatureName = "Game Color Plus",
             primaryBrandColor = Color(0xFF64BD0B),
             onLeft = onLeft,
             close = close,
@@ -125,7 +121,6 @@ class ColorOsTheme @Inject constructor() : GamebarTheme {
 @Composable
 internal fun OplusGameAssistantSurface(
     brandWordmark: String,
-    hdrFeatureName: String,
     primaryBrandColor: Color,
     onLeft: Boolean,
     close: () -> Unit,
@@ -138,9 +133,7 @@ internal fun OplusGameAssistantSurface(
     val pickerOpen by o.state.themePickerOpen
     val alpha = themePanelAlpha()
 
-    val pkg = o.pkg
-    LaunchedEffect(pkg) { if (pkg != null) o.state.profile.intValue = o.perApp.thermalProfile(pkg) }
-    val tier = currentThermalTier(o.state.profile.intValue)
+    val tier = tierModes.indexOf(o.state.gameMode.intValue)
 
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Performance, 1 = Tools, 2 = Me
     val primaryAccent = themeAccent(primaryBrandColor)
@@ -237,12 +230,11 @@ internal fun OplusGameAssistantSurface(
             when (activeTab) {
                 0 -> OplusPerformanceTab(
                     brandWordmark = brandWordmark,
-                    hdrFeatureName = hdrFeatureName,
                     primaryAccent = primaryAccent,
                     tier = tier,
                     onSelectTier = { idx ->
                         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        applyTierThermal(o, idx)
+                        o.selectGameMode(tierModes[idx])
                     },
                 )
 
@@ -285,7 +277,6 @@ internal fun OplusGameAssistantSurface(
 @Composable
 private fun OplusPerformanceTab(
     brandWordmark: String,
-    hdrFeatureName: String,
     primaryAccent: Color,
     tier: Int,
     onSelectTier: (Int) -> Unit,
@@ -295,8 +286,8 @@ private fun OplusPerformanceTab(
     val haptic = LocalHapticFeedback.current
     val modeColor = when (tier) {
         0 -> Color(0xFF77DBDB) // Low power cyan
-        2 -> Color(0xFFFA4F00) // Pro Gamer fiery orange-red
-        else -> Color(0xFF7DDB1F) // Balanced vibrant green
+        2 -> Color(0xFFFA4F00) // Performance fiery orange-red
+        else -> Color(0xFF7DDB1F) // Standard vibrant green
     }
     val dialGlow by animateColorAsState(modeColor, label = "oplusDialGlow")
     val arcPath = remember { Path() }
@@ -393,14 +384,9 @@ private fun OplusPerformanceTab(
                     .padding(3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val modes = remember {
-                    listOf(
-                        "Low power" to Color(0xFF77DBDB),
-                        "Balanced" to Color(0xFF7DDB1F),
-                        "Pro Gamer" to Color(0xFFFA4F00),
-                    )
-                }
-                modes.forEachIndexed { idx, (name, pillColor) ->
+                val colors = remember { listOf(Color(0xFF77DBDB), Color(0xFF7DDB1F), Color(0xFFFA4F00)) }
+                tierNames.forEachIndexed { idx, name ->
+                    val pillColor = colors[idx]
                     val selected = idx == tier
                     val bg by animateColorAsState(if (selected) pillColor else Color.Transparent, label = "oplusPill")
                     Box(
@@ -428,34 +414,25 @@ private fun OplusPerformanceTab(
         }
 
         // 2-Up Feature Enhancement Cards (`item_perf_setting_panel_card.xml`, `#0AFFFFFF`, `8dp` radius)
-        val kelirTile = o.tiles.find("kelir")
-        val touchTile = o.tiles.find("super_report") ?: o.tiles.find("fast_touch")
-        val kelirOn = kelirTile?.observeEnabled()?.value ?: false
-        val touchOn = touchTile?.observeEnabled()?.value ?: false
-
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (kelirTile != null) OplusPerfOptionCard(
-                title = hdrFeatureName,
-                subtitle = if (kelirOn) "Active" else "Off",
-                selected = kelirOn,
-                accent = primaryAccent,
+            OplusPerfOptionCard(
+                title = "Graphics",
+                subtitle = "Display settings",
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    kelirTile.toggle()
+                    o.state.tuner(TunerTab.GRAPHICS)
                 },
                 modifier = Modifier.weight(1f),
             )
             OplusPerfOptionCard(
-                title = "Touch Boost",
-                subtitle = if (touchOn) "Hyper" else "Standard",
-                selected = touchOn,
-                accent = primaryAccent,
+                title = "Touch",
+                subtitle = "Touch settings",
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    touchTile?.toggle() ?: o.state.tuner(TunerTab.TOUCH)
+                    o.state.tuner(TunerTab.TOUCH)
                 },
                 modifier = Modifier.weight(1f),
             )
@@ -472,8 +449,8 @@ private fun OplusPerformanceTab(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            OplusPerfActionRow("Thermal & FPS Tuner", R.drawable.sym_developer_board, primaryAccent) {
-                o.state.tuner(TunerTab.PERF)
+            OplusPerfActionRow("Game mode", R.drawable.sym_developer_board, primaryAccent) {
+                o.state.tuner(TunerTab.MODE)
             }
             OplusPerfActionRow("Sound enhancement", R.drawable.sym_graphic_eq, primaryAccent) {
                 o.state.tuner(TunerTab.SOUND)
@@ -625,8 +602,6 @@ private fun OplusTachometerDial(
 private fun OplusPerfOptionCard(
     title: String,
     subtitle: String,
-    selected: Boolean,
-    accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -635,11 +610,7 @@ private fun OplusPerfOptionCard(
             .height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0x0AFFFFFF))
-            .border(
-                width = if (selected) 1.4.dp else 0.5.dp,
-                color = if (selected) accent else Color(0x0AFFFFFF),
-                shape = RoundedCornerShape(8.dp),
-            )
+            .border(0.5.dp, Color(0x0AFFFFFF), RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.Center,
@@ -647,14 +618,14 @@ private fun OplusPerfOptionCard(
         Text(
             title,
             style = label(10.sp, 600),
-            color = if (selected) Color(0xE6FFFFFF) else Color(0x8AFFFFFF),
+            color = Color(0xE6FFFFFF),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             subtitle,
             style = label(8.5.sp, 500),
-            color = if (selected) accent else Color(0x4DFFFFFF),
+            color = Color(0x8AFFFFFF),
             maxLines = 1,
         )
     }
@@ -695,7 +666,6 @@ private fun OplusToolsTab(
     val level by o.brightness.level
     val auto by o.brightness.auto
     val tiles = unifiedOverlayTiles()
-    val (_, bypassOn, toggleBypass) = rememberBypassCharging()
 
     Column(
         Modifier
@@ -743,17 +713,6 @@ private fun OplusToolsTab(
                         o.state.open(Page.RECORD)
                     },
                     icon = { tint -> Glyph(R.drawable.sym_monitoring, tint, 21.dp) },
-                )
-            }
-            add {
-                OplusToolCell(
-                    label = "Bypass",
-                    active = bypassOn,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        toggleBypass()
-                    },
-                    icon = { tint -> Glyph(R.drawable.sym_bolt, tint, 21.dp) },
                 )
             }
             add {
@@ -937,7 +896,6 @@ private fun OplusMeTab(
     val o = LocalOverlay.current
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val (_, bypassOn, toggleBypass) = rememberBypassCharging()
 
     Column(
         Modifier
@@ -951,15 +909,7 @@ private fun OplusMeTab(
         // Live telemetry mini-card
         OplusMeTelemetryCard(primaryAccent = primaryAccent)
 
-        OplusPerfActionRow(
-            title = if (bypassOn) "Bypass Charging · ON" else "Bypass Charging · OFF",
-            iconRes = R.drawable.sym_bolt,
-            iconTint = if (bypassOn) primaryAccent else Color(0x8AFFFFFF),
-        ) {
-            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-            toggleBypass()
-        }
-        OplusPerfActionRow("Battery & Charging", R.drawable.sym_battery_charging_full, primaryAccent) {
+        OplusPerfActionRow("Battery", R.drawable.sym_battery_charging_full, primaryAccent) {
             o.state.open(Page.BATTERY)
         }
         OplusPerfActionRow("Floating Widgets", R.drawable.sym_widgets, primaryAccent) {

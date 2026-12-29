@@ -45,7 +45,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -680,127 +679,6 @@ fun Slider(
             val mf = ((m - range.start) / span).coerceIn(0f, 1f)
             Box(
                 Modifier.offset(x = (w - 4.dp) * mf, y = height / 2 - 2.dp).size(4.dp)
-                    .clip(CircleShape).background(cs.tertiary)
-            )
-        }
-    }
-}
-
-/** Two-handle slider over [0, count); the handle nearest the touch moves. */
-@Composable
-fun RangeSlider(
-    low: Int,
-    high: Int,
-    count: Int,
-    onChange: (Int, Int) -> Unit,
-    onCommit: (Int, Int) -> Unit,
-    modifier: Modifier = Modifier,
-    marker: Int? = null,
-    height: Dp = 24.dp,
-) {
-    val cs = MaterialTheme.colorScheme
-    val haptics = LocalPentasHaptics.current
-    val change by rememberUpdatedState(onChange)
-    val commit by rememberUpdatedState(onCommit)
-    val lo by rememberUpdatedState(low)
-    val hi by rememberUpdatedState(high)
-    val last = (count - 1).coerceAtLeast(1)
-    var dragLow by remember { mutableStateOf(false) }
-    var drag by remember { mutableFloatStateOf(Float.NaN) }
-    var prevA by remember { mutableIntStateOf(low) }
-    var prevB by remember { mutableIntStateOf(high) }
-    fun index(f: Float) = (f.coerceIn(0f, 1f) * last).roundToInt()
-    fun move(i: Int): Pair<Int, Int> = if (dragLow) i.coerceAtMost(hi) to hi else lo to i.coerceAtLeast(lo)
-    fun pickLow(f: Float): Boolean {
-        val i = f * last
-        return if (lo == hi) i < lo else abs(i - lo) < abs(i - hi)
-    }
-    BoxWithConstraints(
-        modifier.fillMaxWidth().height(height)
-            .pointerInput(count) {
-                detectTapGestures { o ->
-                    val f = (o.x / size.width).coerceIn(0f, 1f)
-                    dragLow = pickLow(f)
-                    val (a, b) = move(index(f))
-                    val activeIdx = if (dragLow) a else b
-                    if (activeIdx == 0 || activeIdx == last) {
-                        haptics.play(HapticToken.BoundaryLimit)
-                    } else {
-                        haptics.play(HapticToken.SliderStep(activeIdx.toFloat() / last))
-                    }
-                    change(a, b)
-                    commit(a, b)
-                }
-            }
-            .pointerInput(count) {
-                var moved = false
-                detectHorizontalDragGestures(
-                    onDragStart = { o ->
-                        if (size.width <= 0) return@detectHorizontalDragGestures
-                        drag = (o.x / size.width).coerceIn(0f, 1f)
-                        dragLow = pickLow(drag)
-                        prevA = lo
-                        prevB = hi
-                        moved = false
-                        haptics.play(HapticToken.ThumbGrab)
-                    },
-                    onDragEnd = {
-                        if (moved && !drag.isNaN()) {
-                            val (a, b) = move(index(drag))
-                            commit(a, b)
-                        }
-                        drag = Float.NaN
-                        moved = false
-                    },
-                    onDragCancel = { drag = Float.NaN; moved = false },
-                ) { c, dragAmount ->
-                    if (size.width <= 0 || drag.isNaN()) return@detectHorizontalDragGestures
-                    moved = true
-                    drag = (drag + dragAmount / size.width).coerceIn(0f, 1f)
-                    val (a, b) = move(index(drag))
-                    if (a != prevA || b != prevB) {
-                        prevA = a
-                        prevB = b
-                        val activeIdx = if (dragLow) a else b
-                        when {
-                            activeIdx == 0 || activeIdx == last || a == b -> haptics.play(HapticToken.BoundaryLimit)
-                            marker != null && activeIdx == marker -> haptics.play(HapticToken.EdgeSnap)
-                            else -> haptics.play(HapticToken.SliderStep(activeIdx.toFloat() / last))
-                        }
-                    }
-                    change(a, b)
-                    c.consume()
-                }
-            },
-    ) {
-        val w = maxWidth - 3.dp
-        val track = height * 2 / 3
-        val r = track / 2
-        val leftTrackShape = remember(r) { RoundedCornerShape(r, 3.dp, 3.dp, r) }
-        val rightTrackShape = remember(r) { RoundedCornerShape(3.dp, r, r, 3.dp) }
-        val midTrackShape = remember { RoundedCornerShape(3.dp) }
-        val x0 = w * (low.toFloat() / last)
-        val x1 = w * (high.toFloat() / last)
-        val y = (height - track) / 2
-        if (x0 > 7.dp) Box(
-            Modifier.offset(y = y).width(x0 - 4.dp).height(track)
-                .clip(leftTrackShape).background(cs.surfaceContainerHighest),
-        )
-        val start = if (x0 > 7.dp) x0 + 7.dp else 0.dp
-        Box(
-            Modifier.offset(x = start, y = y).width((x1 - 4.dp - start).coerceAtLeast(0.dp)).height(track)
-                .clip(if (x0 > 7.dp) midTrackShape else leftTrackShape)
-                .background(cs.primary),
-        )
-        Box(Modifier.offset(x = x0).size(3.dp, height).clip(CircleShape).background(cs.primary))
-        Box(Modifier.offset(x = x1).size(3.dp, height).clip(CircleShape).background(cs.primary))
-        Box(
-            Modifier.offset(x = x1 + 7.dp, y = y).width((w - x1 - 4.dp).coerceAtLeast(0.dp)).height(track)
-                .clip(rightTrackShape).background(cs.surfaceContainerHighest),
-        )
-        marker?.let { m ->
-            Box(
-                Modifier.offset(x = w * (m.toFloat() / last), y = height / 2 - 2.dp).size(4.dp)
                     .clip(CircleShape).background(cs.tertiary)
             )
         }

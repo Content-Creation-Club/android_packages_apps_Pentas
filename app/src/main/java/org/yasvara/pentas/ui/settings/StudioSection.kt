@@ -7,7 +7,6 @@ package org.yasvara.pentas.ui.settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,10 +22,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -52,7 +49,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,7 +62,6 @@ import org.yasvara.pentas.overlay.handle.HandleVisual
 import org.yasvara.pentas.overlay.handle.rememberHandleConfig
 import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.ui.kit.Glyph
-import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.PentasHaptics
@@ -96,7 +91,7 @@ private val BUILTIN_THEMES = listOf(
     ThemeCardMeta("yasvara", "Yasvara M3E", "Default", "320dp panel + 52dp rail, 4 live tiles, Material 3 Expressive.", Color(0xFF7DD3FC), R.drawable.ic_brand_yasvara),
     ThemeCardMeta("hyperos", "HyperOS Game Turbo", "1:1 Security V8", "Detached app dock, cyber-notch glow, neon FPS dial, 50-tick CPU/GPU bars & bare duotone grid.", Color(0xFF3482FF), R.drawable.ic_brand_hyperos),
     ThemeCardMeta("coloros", "ColorOS HyperBoost", "1:1 ColorOS 16", "Detached 60dp nav capsule, dual FPS & Ping dials, 3-mode HyperBoost pill & 3-col inverted tiles.", Color(0xFF64BD0B), R.drawable.ic_brand_coloros),
-    ThemeCardMeta("rog", "ROG Game Genie", "1:1 Cockpit", "4-mode fighter cockpit HUD, expandable Mode/Info deck, hex sliders, 6-seg CPU/GPU bars & 3x2 wings.", Color(0xFFFF0029), R.drawable.ic_brand_rog),
+    ThemeCardMeta("rog", "ROG Game Genie", "1:1 Cockpit", "Fighter cockpit HUD, expandable Mode/Info deck, hex sliders, 6-seg CPU/GPU bars & 3x2 wings.", Color(0xFFFF0029), R.drawable.ic_brand_rog),
     ThemeCardMeta("vivo", "Vivo Game Cube", "1:1 Ultra Mode", "Two-card 62dp dock + 250dp panel, dual morphing CPU/GPU rings, ModeShiftBar & 3-col 46dp grid.", Color(0xFFFFCF44), R.drawable.ic_brand_vivo),
 )
 
@@ -106,14 +101,11 @@ private val STUDIO_TILE_CATALOG = listOf(
     SimpleTileMeta("wifi", "Wi-Fi", "Connectivity", R.drawable.sym_wifi),
     SimpleTileMeta("mobile_data", "Mobile Data", "Connectivity", R.drawable.sym_signal_cellular_alt),
     SimpleTileMeta("bluetooth", "Bluetooth", "Connectivity", R.drawable.sym_bluetooth),
-    SimpleTileMeta("super_report", "Super Touch", "Pentas", R.drawable.sym_touch_app),
-    SimpleTileMeta("fast_touch", "Fast Touch", "Pentas", R.drawable.sym_bolt),
+    SimpleTileMeta("rotation_lock", "Rotation Lock", "System", R.drawable.sym_rotate_right),
     SimpleTileMeta("dnd", "DND", "Pentas", R.drawable.sym_do_not_disturb_on),
     SimpleTileMeta("screenshot", "Screenshot", "Pentas", R.drawable.sym_screenshot),
     SimpleTileMeta("stay_awake", "Stay Awake", "Pentas", R.drawable.sym_coffee),
     SimpleTileMeta("widgets", "Widgets", "Pentas", R.drawable.sym_widgets),
-    SimpleTileMeta("kelir", "Kelir", "Pentas", R.drawable.sym_palette),
-    SimpleTileMeta("hide_hud", "Hide HUD", "Pentas", R.drawable.sym_visibility_off),
     SimpleTileMeta("lock_gesture", "Lock Nav", "Pentas", R.drawable.sym_lock),
     SimpleTileMeta("dolby", "Dolby", "Pentas", R.drawable.sym_graphic_eq),
     SimpleTileMeta("stats_record", "FPS Log", "Pentas", R.drawable.sym_monitoring),
@@ -898,7 +890,7 @@ private fun QsStudioTab(settings: AppSettings, onMutate: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
                     "Default" to (TileRegistry.DEFAULT_TOGGLES to TileRegistry.DEFAULT_TOOLS),
-                    "FPS Pro" to (listOf("wifi", "dnd", "super_report", "fast_touch", "lock_gesture") to listOf("widgets", "stats_record", "kelir", "dolby", "screenshot", "hide_hud")),
+                    "FPS Pro" to (listOf("wifi", "dnd", "rotation_lock", "stay_awake", "lock_gesture") to listOf("widgets", "stats_record", "dolby", "screenshot")),
                     "Chill" to (listOf("wifi", "bluetooth", "dnd", "night_light", "battery_saver") to listOf("stay_awake", "screenshot", "widgets", "dolby")),
                 ).forEach { (name, pair) ->
                     Box(
@@ -1110,7 +1102,7 @@ private fun LibraryStudioControls(
         }
 
         // Advanced Library Options (Collapsed Default)
-        AdvancedAccordion("Advanced Library", "Orientation lock, Hero Card, FPS/Thermal badges & backdrop blur") {
+        AdvancedAccordion("Advanced Library", "Orientation lock, Hero Card, FPS and mode badges & backdrop blur") {
             Text("Library Orientation", style = label(11.sp, 600), color = cs.onSurfaceVariant)
             Segmented(
                 options = listOf("Auto" to "auto", "Portrait" to "portrait", "Landscape" to "landscape"),
@@ -1121,7 +1113,7 @@ private fun LibraryStudioControls(
             SettingRow("Show Hero Card (Portrait)") {
                 Toggle(settings.libraryShowHeroState.value, { settings.libraryShowHero = it })
             }
-            SettingRow("Show FPS & Thermal Badges") {
+            SettingRow("Show FPS & Game Mode") {
                 Toggle(settings.libraryShowBadgesState.value, { settings.libraryShowBadges = it })
             }
             SettingRow("Backdrop Blur (Landscape)") {

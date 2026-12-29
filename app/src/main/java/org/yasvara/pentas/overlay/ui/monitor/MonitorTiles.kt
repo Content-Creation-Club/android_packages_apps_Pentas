@@ -4,24 +4,14 @@
  */
 package org.yasvara.pentas.overlay.ui.monitor
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,11 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import org.yasvara.pentas.R
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.monitor.HOT_SOC
 import org.yasvara.pentas.telemetry.ClusterSnap
-import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
@@ -280,18 +268,24 @@ private fun CpuTileBody() {
 private data class GpuTileSlice(
     val usage: Int,
     val freqMhz: Int,
-    val capHz: Long,
 )
 
 @Composable
 private fun GpuTileBody() {
     val o = LocalOverlay.current
     val slice by remember(o.bus) {
-        o.bus.snapshot.map { GpuTileSlice(it.gpuUsage, it.gpuFreqMhz, it.gpuCapHz) }.distinctUntilChanged()
-    }.collectAsState(o.bus.snapshot.value.let { GpuTileSlice(it.gpuUsage, it.gpuFreqMhz, it.gpuCapHz) })
+        o.bus.snapshot.map { GpuTileSlice(it.gpuUsage, it.gpuFreqMhz) }.distinctUntilChanged()
+    }.collectAsState(o.bus.snapshot.value.let { GpuTileSlice(it.gpuUsage, it.gpuFreqMhz) })
 
     TileLabel("GPU", "${slice.usage}%")
-    GpuLadder(slice.freqMhz, slice.capHz, Modifier.fillMaxWidth().height(26.dp), 1.5.dp)
+    Ladder(
+        n = 16,
+        height = { 0.15f + 0.85f * (it + 1) / 16 },
+        lit = { it * 100 < slice.usage * 16 },
+        capped = { false },
+        modifier = Modifier.fillMaxWidth().height(26.dp),
+        gap = 1.5.dp,
+    )
     TileValue("${slice.freqMhz}" to "MHz")
 }
 
@@ -485,18 +479,4 @@ internal fun Ladder(
             )
         }
     }
-}
-
-@Composable
-internal fun GpuLadder(gpuFreqMhz: Int, gpuCapHz: Long, modifier: Modifier, gap: Dp) {
-    val steps = LocalOverlay.current.perf.gpuInfo.availableHz
-    if (steps.isEmpty()) return
-    Ladder(
-        n = steps.size,
-        height = { 0.15f + 0.85f * (it + 1) / steps.size },
-        lit = { steps[it] / 1_000_000 <= gpuFreqMhz },
-        capped = { gpuCapHz > 0 && steps[it] > gpuCapHz },
-        modifier = modifier,
-        gap = gap,
-    )
 }

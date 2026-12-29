@@ -131,7 +131,6 @@ fun FpsStatsListScreen(
                     platform = SystemProperties.get("ro.board.platform", "unknown").uppercase(),
                     model = Build.MODEL,
                     osVersion = "Android ${Build.VERSION.RELEASE}",
-                    profile = "---",
                 )
             }
 

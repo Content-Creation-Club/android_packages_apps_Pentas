@@ -36,22 +36,16 @@ import org.yasvara.pentas.session.SidebarMode
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.PageHeader
 import org.yasvara.pentas.ui.kit.Segmented
-import org.yasvara.pentas.ui.tuning.GameClocks
+import org.yasvara.pentas.overlay.ui.GameModeSelector
 import org.yasvara.pentas.ui.tuning.GraphicsEditor
-import org.yasvara.pentas.ui.tuning.KelirEditor
 import org.yasvara.pentas.ui.tuning.SoundEditor
 import org.yasvara.pentas.ui.tuning.TouchEditor
-import org.yasvara.pentas.ui.tuning.VideoEditor
-import org.yasvara.pentas.device.PlatformSupport
 
-// Kelir (and the video editor in its tab) run in framefx.
 private val GameTabOptions = TunerTab.entries.map { it.label to it }
-    .filter { (_, tab) -> tab != TunerTab.KELIR || PlatformSupport.framefx }
 private val MediaTabOptions = listOf(
-    "Video" to TunerTab.KELIR,
     "Display" to TunerTab.GRAPHICS,
     "Sound" to TunerTab.SOUND,
-).filter { (_, tab) -> tab != TunerTab.KELIR || PlatformSupport.framefx }
+)
 private val GameTabs = GameTabOptions.map { it.second }
 private val MediaTabs = MediaTabOptions.map { it.second }
 
@@ -80,7 +74,6 @@ fun Tuner(mode: Int) {
             o.state.tunerPreview.dismiss()
         }
     }
-    val onCompare = remember(o) { { o.state.comparing.value = true } }
 
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(Kit.Gap)) {
         PageHeader("Tuner", onBack = onBack, back = R.drawable.sym_arrow_back)
@@ -108,12 +101,8 @@ fun Tuner(mode: Int) {
                 verticalArrangement = Arrangement.spacedBy(Kit.Gap),
             ) {
                 when (currentTab) {
-                    TunerTab.PERF -> GameClocks(pkg)
+                    TunerTab.MODE -> GameModeSelector()
                     TunerTab.GRAPHICS -> GraphicsEditor(pkg, game)
-                    TunerTab.KELIR -> {
-                        if (!game) VideoEditor(pkg)
-                        KelirEditor(pkg, onCompare = onCompare)
-                    }
                     TunerTab.TOUCH -> TouchEditor(
                         pkg,
                         pad = true,
@@ -127,9 +116,8 @@ fun Tuner(mode: Int) {
 }
 
 private val TunerTab.label get() = when (this) {
-    TunerTab.PERF -> "Perf"
+    TunerTab.MODE -> "Mode"
     TunerTab.GRAPHICS -> "Graphics"
-    TunerTab.KELIR -> "Kelir"
     TunerTab.TOUCH -> "Touch"
     TunerTab.SOUND -> "Sound"
 }

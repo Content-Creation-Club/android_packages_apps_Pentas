@@ -107,7 +107,7 @@ class AppListStateTest {
             assertEquals("$app game=$game from $start", game, state.kindOf(app) == AppKind.GAME)
             // A listed game keeps its mode; putting one back lifts the removal.
             if (game) {
-                assertEquals(start.games[app.pkg] ?: GameSpaceCodec.MODE_STANDARD, moved.games[app.pkg])
+                assertEquals(start.games[app.pkg] ?: GameModes.STANDARD, moved.games[app.pkg])
                 assertFalse(app.pkg in moved.denied)
             }
         }
@@ -117,9 +117,31 @@ class AppListStateTest {
     fun detectedGamesSkipRemovedOnes() {
         val lists = GameSpaceLists(games = mapOf("a" to 1), denied = setOf("b"))
             .withDetected(listOf("a", "b", "c", "bad pkg"))
-        assertEquals(mapOf("a" to 1, "c" to GameSpaceCodec.MODE_PERFORMANCE), lists.games)
+        assertEquals(mapOf("a" to 1, "c" to GameModes.STANDARD), lists.games)
         assertEquals(setOf("b"), lists.denied)
         assertTrue(lists.withDetected(listOf("a", "b")) == lists)
+    }
+
+    @Test
+    fun modeChangesOnlyAListedGame() {
+        val lists = GameSpaceLists(linkedMapOf("a" to 1, "b" to 2, "c" to 4), setOf("d"))
+        val updated = lists.withMode("a", GameModes.BATTERY)
+        assertEquals("a=3;b=2;c=4", GameSpaceCodec.formatGames(updated.games))
+        assertEquals(lists.denied, updated.denied)
+        assertEquals(updated, updated.withMode("a", 0))
+        assertEquals(updated, updated.withMode("d", 1))
+        assertEquals(updated, updated.withMode("new", 2))
+        assertEquals(updated, updated.withDetected(listOf("a", "b", "c", "d")))
+    }
+
+    @Test
+    fun firstSessionBeforeLibrarySyncRespectsRemoval() {
+        val lists = GameSpaceLists()
+        val first = lists.withMode(game.pkg, GameModes.PERFORMANCE, detected = true)
+        assertEquals(mapOf(game.pkg to GameModes.PERFORMANCE), first.games)
+        val removed = first.withGame(game.pkg, game = false, detected = true)
+        val reset = removed.withMode(game.pkg, GameModes.STANDARD, detected = true)
+        assertEquals(removed, reset.withDetected(listOf(game.pkg)))
     }
 
     @Test

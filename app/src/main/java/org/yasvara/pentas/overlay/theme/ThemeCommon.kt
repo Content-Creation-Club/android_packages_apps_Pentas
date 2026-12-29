@@ -4,13 +4,10 @@
  */
 package org.yasvara.pentas.overlay.theme
 
-import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.os.SystemClock
-import android.os.UserHandle
-import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,12 +50,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import org.yasvara.pentas.R
 import org.yasvara.pentas.app.GameActivity
-import org.yasvara.pentas.data.model.AppRef
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.Overlay
 import org.yasvara.pentas.overlay.Page
@@ -67,15 +60,12 @@ import org.yasvara.pentas.overlay.dock.openInWindow
 import org.yasvara.pentas.overlay.dock.screenBoundsOf
 import org.yasvara.pentas.overlay.tiles.TileAction
 import org.yasvara.pentas.overlay.tiles.tilePainter
-import org.yasvara.pentas.thermal.KernelNodeIO
-import org.yasvara.pentas.thermal.ThermalNodes
-import org.yasvara.pentas.thermal.ThermalProfiles
+import org.yasvara.pentas.data.GameModes
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.theme.ColorSource
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import org.yasvara.pentas.device.DeviceSupport
 
 /** Formats battery wattage to 1 decimal place, clamping negative zero (e.g. -0.04f -> "0.0"). */
 fun formatWatts(powerW: Float): String {
@@ -104,43 +94,9 @@ fun themeAccent(signature: Color): Color {
 @Composable
 fun themePanelAlpha(): Float = LocalOverlay.current.settings.panelAlphaState.value / 100f
 
-/** Applies a 3-tier OEM performance mode (0 = Saver, 1 = Balanced/Auto, 2 = Performance/Pro/Wild/Monster). */
-fun applyTierThermal(o: Overlay, tier: Int) {
-    val pkg = o.pkg ?: return
-    val profileIdx = when (tier) {
-        0 -> ThermalProfiles.PROFILE_BATTERY_SAVER
-        2 -> ThermalProfiles.PROFILE_PERFORMANCE
-        else -> ThermalProfiles.PROFILE_AUTO
-    }
-    o.state.profile.intValue = profileIdx
-    o.perApp.setThermalProfile(pkg, profileIdx)
-}
-
-fun currentThermalTier(profileIdx: Int): Int = when (profileIdx) {
-    ThermalProfiles.PROFILE_BATTERY_SAVER -> 0
-    ThermalProfiles.PROFILE_PERFORMANCE -> 2
-    else -> 1
-}
-
-/** Applies ASUS ROG 4-mode system profile (0 = X-Mode, 1 = Dynamic, 2 = Ultra Durable, 3 = Advanced/Heavy Gaming). */
-fun applyRogThermal(o: Overlay, rogMode: Int) {
-    val pkg = o.pkg ?: return
-    val profileIdx = when (rogMode) {
-        0 -> ThermalProfiles.PROFILE_PERFORMANCE
-        2 -> ThermalProfiles.PROFILE_BATTERY_SAVER
-        3 -> 4 // Heavy Gaming / Advanced custom headroom
-        else -> ThermalProfiles.PROFILE_AUTO
-    }
-    o.state.profile.intValue = profileIdx
-    o.perApp.setThermalProfile(pkg, profileIdx)
-}
-
-fun currentRogMode(profileIdx: Int): Int = when {
-    profileIdx == ThermalProfiles.PROFILE_PERFORMANCE -> 0
-    profileIdx == ThermalProfiles.PROFILE_BATTERY_SAVER -> 2
-    profileIdx == 4 || profileIdx >= ThermalProfiles.CUSTOM_PROFILE_BASE -> 3
-    else -> 1
-}
+// The themes display the same three game modes in different orders.
+internal val tierModes = listOf(GameModes.BATTERY, GameModes.STANDARD, GameModes.PERFORMANCE)
+internal val tierNames = tierModes.map(GameModes::nameOf)
 
 /** Live media volume (0f..1f) + setter backed by AudioManager.STREAM_MUSIC. */
 @Composable
@@ -168,37 +124,6 @@ fun rememberMediaVolume(): Pair<Float, (Float) -> Unit> {
     return fraction to setter
 }
 
-/** Live bypass charging toggle state & setter backed by Settings.System + kernel node check. */
-@Composable
-fun rememberBypassCharging(): Triple<Boolean, Boolean, () -> Unit> {
-    val ctx = LocalContext.current
-    val cr = ctx.contentResolver
-    val available = DeviceSupport.bypassCharging
-    var mode by remember {
-        mutableIntStateOf(
-            Settings.System.getIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, 0, UserHandle.USER_CURRENT),
-        )
-    }
-    LaunchedEffect(available) {
-        if (!available) return@LaunchedEffect
-        while (true) {
-            mode = withContext(Dispatchers.IO) {
-                Settings.System.getIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, 0, UserHandle.USER_CURRENT)
-            }
-            delay(1500L)
-        }
-    }
-    val enabled = mode != ThermalNodes.BYPASS_MODE_OFF
-    val toggle: () -> Unit = {
-        if (available) {
-            val next = if (enabled) ThermalNodes.BYPASS_MODE_OFF else ThermalNodes.BYPASS_MODE_FORCE
-            mode = next
-            Settings.System.putIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, next, UserHandle.USER_CURRENT)
-        }
-    }
-    return Triple(available, enabled, toggle)
-}
-
 /** Formats active game session duration for OEM telemetry headers (e.g. "24" to "m" or "1.4" to "h"). */
 @Composable
 fun rememberSessionDuration(startElapsedMs: Long): Pair<String, String> {
@@ -220,24 +145,6 @@ fun rememberSessionDuration(startElapsedMs: Long): Pair<String, String> {
     } else {
         mins.coerceAtLeast(1L).toString() to "m"
     }
-}
-
-/** Kills background cached processes (excluding active game and Pentas) and returns freed MB estimate. */
-fun clearBackgroundMemory(context: Context, keepPkg: String?): Int {
-    val am = context.getSystemService(ActivityManager::class.java) ?: return 0
-    val before = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem
-    val procs = runCatching { am.runningAppProcesses }.getOrNull().orEmpty()
-    for (p in procs) {
-        if (p.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED) {
-            for (pkg in p.pkgList) {
-                if (pkg != context.packageName && pkg != keepPkg) {
-                    runCatching { am.killBackgroundProcesses(pkg) }
-                }
-            }
-        }
-    }
-    val after = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem
-    return ((after - before).coerceAtLeast(0L) / (1024L * 1024L)).toInt()
 }
 
 /** OEM-standard network RTT latency color coding. */

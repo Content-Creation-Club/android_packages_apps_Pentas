@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
-import android.os.UserHandle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -107,6 +106,7 @@ import org.yasvara.pentas.cache.BannerBitmapCache
 import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
+import org.yasvara.pentas.data.GameModes
 import org.yasvara.pentas.data.PerAppSettingStore
 import org.yasvara.pentas.data.banner.GameBannerRepository
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
@@ -114,7 +114,6 @@ import org.yasvara.pentas.data.model.AppRef
 import org.yasvara.pentas.data.repo.InstalledAppsRepository
 import org.yasvara.pentas.session.SessionService
 import org.yasvara.pentas.settings.fpsstats.FpsStatsActivity
-import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.ui.kit.FloatingPillBar
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.HapticToken
@@ -161,7 +160,7 @@ private data class GameEntry(
     val label: String,
     val icon: ImageBitmap?,
     val isLive: Boolean,
-    val thermalLabel: String,
+    val modeLabel: String,
     val resolutionLabel: String,
     val fpsAvg: Float?,
 )
@@ -177,9 +176,6 @@ private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
     val perApp = deps.perApp()
     val icons = deps.icons()
     val livePkg = Settings.System.getString(ctx.contentResolver, SessionService.KEY_SESSION_LIVE).orEmpty()
-    val customJson = Settings.System.getStringForUser(
-        ctx.contentResolver, ThermalProfiles.KEY_CUSTOM_PROFILES, UserHandle.USER_CURRENT,
-    )
     val latestFps = HashMap<String, Float>()
     for (session in deps.fpsStats().listSessions()) {
         if (session.fpsAvg > 0f && session.packageName !in latestFps) {
@@ -188,11 +184,9 @@ private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
     }
 
     return deps.appLists().games()
-        .mapNotNull { pkg ->
+        .mapNotNull { (pkg, mode) ->
             val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
             val name = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(pkg)
-            val thermalIdx = perApp.thermalProfile(pkg)
-            val thermal = if (thermalIdx == ThermalProfiles.PROFILE_INHERIT) "Global" else ThermalProfiles.nameOf(thermalIdx, customJson)
             val scale = perApp.resolution(pkg)
             val res = if (scale == "1.0") "Native 1.0×" else "${scale}×"
             GameEntry(
@@ -200,7 +194,7 @@ private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
                 label = name,
                 icon = icons.icon(pkg, 128),
                 isLive = pkg == livePkg,
-                thermalLabel = thermal,
+                modeLabel = GameModes.nameOf(mode),
                 resolutionLabel = res,
                 fpsAvg = latestFps[pkg],
             )
@@ -448,7 +442,6 @@ private fun PortraitLibrary(
                 vertical = false,
             ) {
                 RoundButton(R.drawable.sym_monitoring, "Sessions", { ctx.startActivity(Intent(ctx, FpsStatsActivity::class.java)) }, size = 40.dp)
-                RoundButton(R.drawable.sym_tune, "Global baseline", { ctx.startActivity(Intent(ctx, GlobalActivity::class.java)) }, size = 40.dp)
                 RoundButton(R.drawable.sym_settings, "Settings", { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }, size = 40.dp)
                 RoundButton(R.drawable.sym_add, "Add game", onAdd, size = 40.dp, active = true)
             }
@@ -463,7 +456,7 @@ private fun PortraitHeroCard(game: GameEntry, deps: LibraryDeps, onSelect: () ->
     val haptics = LocalPentasHaptics.current
     val banner = rememberBanner(game.packageName, deps, reqW = 960)
     val meta = buildString {
-        append(game.thermalLabel)
+        append(game.modeLabel)
         game.fpsAvg?.let { append(String.format(Locale.US, " · %.1f FPS", it)) }
     }
 
@@ -612,7 +605,7 @@ private fun CompactGameRow(
     val sub = buildString {
         if (game.isLive) append("Playing · ")
         game.fpsAvg?.let { append(String.format(Locale.US, "%.1f FPS · ", it)) }
-        append(game.thermalLabel)
+        append(game.modeLabel)
     }
     Row(
         Modifier.fillMaxWidth()
@@ -764,7 +757,6 @@ private fun LandscapeLibrary(
             FloatingPillBar(vertical = true) {
                 RoundButton(R.drawable.sym_add, "Add game", onAdd, size = 40.dp, active = true)
                 RoundButton(R.drawable.sym_monitoring, "Sessions", { ctx.startActivity(Intent(ctx, FpsStatsActivity::class.java)) }, size = 40.dp)
-                RoundButton(R.drawable.sym_tune, "Global baseline", { ctx.startActivity(Intent(ctx, GlobalActivity::class.java)) }, size = 40.dp)
                 RoundButton(R.drawable.sym_settings, "Settings", { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }, size = 40.dp)
             }
 
@@ -873,7 +865,7 @@ private fun LandscapeLibrary(
                                                     )
                                                     if (showBadges) {
                                                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                            SpecPill(game.thermalLabel)
+                                                            SpecPill(game.modeLabel)
                                                             game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.0f FPS", it)) }
                                                         }
                                                     }
@@ -938,7 +930,7 @@ private fun LandscapeLibrary(
                                                             Text(game.label, style = label(13.sp, 650), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                             if (showBadges) {
                                                                 Text(
-                                                                    game.fpsAvg?.let { String.format(Locale.US, "%.0f FPS · %s", it, game.thermalLabel) } ?: game.thermalLabel,
+                                                                    game.fpsAvg?.let { String.format(Locale.US, "%.0f FPS · %s", it, game.modeLabel) } ?: game.modeLabel,
                                                                     style = label(10.sp, 500),
                                                                     color = Color.White.copy(alpha = 0.80f),
                                                                     maxLines = 1,
@@ -985,7 +977,7 @@ private fun LandscapeLibrary(
                                                 )
                                                 if (showBadges) {
                                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        SpecPill(game.thermalLabel)
+                                                        SpecPill(game.modeLabel)
                                                         SpecPill(game.resolutionLabel)
                                                         game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.1f FPS", it)) }
                                                         if (game.isLive) SpecPill("Playing", highlight = true)

@@ -29,10 +29,6 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- PenguinOS has no Rekam: the sidebar drives SystemUI's screen recorder. -->
     <uses-permission android:name="com.android.systemui.permission.SCREEN_RECORDING" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.MANAGE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.CAPTURE_AUDIO_OUTPUT" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
@@ -41,18 +37,13 @@
     <uses-permission android:name="android.permission.BLUETOOTH_PRIVILEGED" />
     <uses-permission android:name="android.permission.MODIFY_PHONE_STATE" />
     <uses-permission android:name="android.permission.BIND_QUICK_SETTINGS_TILE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_ROUTING" />
     <uses-permission android:name="android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS" />
-    <uses-permission android:name="android.permission.SET_ACTIVITY_WATCHER" />
     <!-- Render resolution goes through GameManager's custom game mode on PenguinOS. -->
     <uses-permission android:name="android.permission.MANAGE_GAME_MODE" />
     <uses-permission android:name="yasvara.permission.MANAGE_SWARA" />
 
-    <!--
-        Non-persistent: thermal policy and touch orientation live in system_server, and
-        mi_thermal_engine enforces user clock caps natively. This process starts only while a
-        game/video session is bound or the user opens Pentas, and stays at 0 KB when idle.
-    -->
     <application
         android:name=".Pentas"
         android:icon="@mipmap/ic_launcher"
@@ -78,11 +69,6 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <activity
-            android:name=".app.GlobalActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
-
-        <activity
             android:name=".app.AppListsActivity"
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
@@ -99,33 +85,6 @@
         <activity
             android:name=".settings.fpsstats.FpsStatsDetailActivity"
             android:exported="false"
-            android:theme="@style/PentasTheme" />
-
-        <activity
-            android:name=".settings.diagnostics.DiagnosticsActivity"
-            android:exported="false"
-            android:theme="@style/PentasTheme" />
-
-        <activity
-            android:name=".thermal.custom.CustomProfileListActivity"
-            android:exported="false"
-            android:theme="@style/PentasTheme" />
-
-        <activity
-            android:name=".thermal.custom.CustomProfileEditorActivity"
-            android:exported="false"
-            android:windowSoftInputMode="adjustResize"
-            android:theme="@style/PentasTheme" />
-
-        <activity
-            android:name=".charging.ChargingProfileListActivity"
-            android:exported="false"
-            android:theme="@style/PentasTheme" />
-
-        <activity
-            android:name=".charging.ChargingProfileEditorActivity"
-            android:exported="false"
-            android:windowSoftInputMode="adjustResize"
             android:theme="@style/PentasTheme" />
 
         <activity

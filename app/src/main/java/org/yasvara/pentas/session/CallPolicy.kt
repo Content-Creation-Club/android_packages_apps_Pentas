@@ -42,9 +42,7 @@ class CallPolicy @Inject constructor(
                         .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                         ?.let { speakerByUs = audio.setCommunicationDevice(it) }
                 }
-                TelephonyManager.CALL_STATE_IDLE -> if (speakerByUs) {
-                    audio.clearCommunicationDevice(); speakerByUs = false
-                }
+                TelephonyManager.CALL_STATE_IDLE -> clearSpeaker()
             }
         }
     }
@@ -58,6 +56,13 @@ class CallPolicy @Inject constructor(
         if (!registered) return
         runCatching { telephony.unregisterTelephonyCallback(callback) }
         registered = false
+        clearSpeaker()
+    }
+
+    private fun clearSpeaker() {
+        if (!speakerByUs) return
+        audio.clearCommunicationDevice()
+        speakerByUs = false
     }
 
     private fun headset() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {

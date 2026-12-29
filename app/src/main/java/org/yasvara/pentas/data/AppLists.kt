@@ -40,6 +40,17 @@ class AppLists @Inject constructor(@ApplicationContext private val context: Cont
 
     fun kindOf(pkg: String): AppKind = info(pkg)?.let { state().kindOf(it.traits()) } ?: AppKind.NONE
 
+    fun gameMode(pkg: String) =
+        GameSpaceCodec.parseGames(get(KEY_GAME_LIST))[pkg]?.takeIf { it in GameModes.ALL } ?: GameModes.STANDARD
+
+    @Synchronized
+    fun setGameMode(pkg: String, mode: Int) {
+        val lists = gameSpace()
+        val detected = pkg !in lists.games && autoGames && info(pkg)?.let { AppClassifier.isGame(it) } == true
+        putGameSpace(lists, lists.withMode(pkg, mode, detected))
+    }
+
+    @Synchronized
     fun setKind(pkg: String, kind: AppKind) {
         val app = info(pkg)?.traits() ?: return
         val before = state()
@@ -54,6 +65,7 @@ class AppLists @Inject constructor(@ApplicationContext private val context: Cont
      * Lists the installed games auto-detection picks, so the sidebar opens for them too.
      * GameListManager only adds games installed while it runs, and only by category.
      */
+    @Synchronized
     private fun syncDetected(apps: List<ApplicationInfo>) {
         if (!autoGames) return
         val lists = gameSpace()
@@ -71,11 +83,13 @@ class AppLists @Inject constructor(@ApplicationContext private val context: Cont
     }
 
     /** Installed games with a launcher entry. Blocking: call off main. */
-    fun games(): List<String> {
+    fun games(): Map<String, Int> {
         val apps = launchable()
         syncDetected(apps)
-        val state = state()
-        return apps.filter { state.kindOf(it.traits()) == AppKind.GAME }.map { it.packageName }
+        val modes = GameSpaceCodec.parseGames(get(KEY_GAME_LIST))
+        return apps.mapNotNull { app ->
+            modes[app.packageName]?.let { app.packageName to it }
+        }.toMap()
     }
 
     private fun launchable(): List<ApplicationInfo> {

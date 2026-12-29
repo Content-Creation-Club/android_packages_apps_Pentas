@@ -19,8 +19,6 @@ import org.yasvara.pentas.session.ActiveSessionStore
 import org.yasvara.pentas.telemetry.FpsInteractor
 import org.yasvara.pentas.telemetry.TelemetryBus
 import org.yasvara.pentas.telemetry.network.NetworkTelemetry
-import org.yasvara.pentas.thermal.PerfTuner
-import org.yasvara.pentas.touch.GameTouchModeManager
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,8 +35,6 @@ class Overlay @Inject constructor(
     val network: NetworkTelemetry,
     val brightness: Brightness,
     val perApp: PerAppSettingStore,
-    val perf: PerfTuner,
-    val touch: GameTouchModeManager,
     val dolby: DolbyController,
     val widgets: WidgetOverlay,
     val record: RecordController,
@@ -47,6 +43,13 @@ class Overlay @Inject constructor(
     val system: SystemSettings,
 ) {
     val pkg: String? get() = session.currentPackage
+
+    fun selectGameMode(mode: Int) {
+        if (!session.isGame) return
+        val game = pkg ?: return
+        perApp.setGameMode(game, mode)
+        state.gameMode.intValue = perApp.gameMode(game)
+    }
 }
 
 val LocalOverlay = staticCompositionLocalOf<Overlay> { error("No overlay") }

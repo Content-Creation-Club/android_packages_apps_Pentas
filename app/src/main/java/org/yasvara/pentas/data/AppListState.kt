@@ -4,7 +4,7 @@
  */
 package org.yasvara.pentas.data
 
-/** What Pentas treats an app as. The sidebar session and bypass charging both follow it. */
+/** Classification for the sidebar session. */
 enum class AppKind { NONE, GAME, VIDEO }
 
 /** What the automatic detection sees in an app ([AppClassifier]). */
@@ -30,15 +30,21 @@ object AppListCodec {
         entries.entries.joinToString(";") { (pkg, on) -> "$pkg=${if (on) 1 else 0}" }
 }
 
-/**
- * PenguinOS's game lists, which GameSpaceService (GameListManager) owns and the sidebar follows:
- * - `gamespace_game_list`, `pkg=mode;...`: every game, mode 1 (standard) or 2 (performance).
- *   GameListManager adds auto-detected installs as 2 and treats any listed package as a game.
- * - `gamespace_denied_list`, `pkg;...`: games the user took out, which auto-detection skips.
- *
- * A removal is therefore never written as `=0`: it leaves the game list and joins the denied
- * list. Entries GameListManager would reject are dropped, and nothing is written with spaces.
- */
+/** Mode values shared with GameSpace. */
+object GameModes {
+    const val STANDARD = 1
+    const val PERFORMANCE = 2
+    const val BATTERY = 3
+    val ALL = listOf(STANDARD, PERFORMANCE, BATTERY)
+
+    fun nameOf(mode: Int) = when (mode) {
+        PERFORMANCE -> "Performance"
+        BATTERY -> "Battery saver"
+        else -> "Standard"
+    }
+}
+
+/** Removing a game moves it to the denied list. A zero mode would still count as a game. */
 data class GameSpaceLists(
     val games: Map<String, Int> = emptyMap(),
     val denied: Set<String> = emptySet(),
@@ -55,23 +61,27 @@ data class GameSpaceLists(
      */
     fun withGame(pkg: String, game: Boolean, detected: Boolean): GameSpaceLists = when {
         !GameSpaceCodec.valid(pkg) -> this
-        game -> copy(games = games + (pkg to (games[pkg] ?: GameSpaceCodec.MODE_STANDARD)), denied = denied - pkg)
+        game -> copy(games = games + (pkg to (games[pkg] ?: GameModes.STANDARD)), denied = denied - pkg)
         pkg in games || detected -> copy(games = games - pkg, denied = denied + pkg)
         else -> this
     }
 
-    /** Lists the detected games the user hasn't taken out, the way GameListManager adds them. */
+    fun withMode(pkg: String, mode: Int, detected: Boolean = false): GameSpaceLists {
+        if (mode !in GameModes.ALL || games[pkg] == mode) return this
+        if (pkg !in games && (!detected || pkg in denied || !GameSpaceCodec.valid(pkg))) return this
+        return copy(games = games + (pkg to mode))
+    }
+
+    /** Discovery must not opt a game into performance mode. */
     fun withDetected(pkgs: Collection<String>): GameSpaceLists {
         val fresh = pkgs.filter { GameSpaceCodec.valid(it) && it !in games && it !in denied }
         if (fresh.isEmpty()) return this
-        return copy(games = games + fresh.associateWith { GameSpaceCodec.MODE_PERFORMANCE })
+        return copy(games = games + fresh.associateWith { GameModes.STANDARD })
     }
 }
 
 /** Wire form of [GameSpaceLists], validated exactly as GameListManager parses it. */
 object GameSpaceCodec {
-    const val MODE_STANDARD = 1
-    const val MODE_PERFORMANCE = 2
     private val PKG = Regex("[a-zA-Z0-9_.]+")
     private val MODE = Regex("\\d+")
 
@@ -82,7 +92,7 @@ object GameSpaceCodec {
         raw?.split(';')?.forEach { entry ->
             val parts = entry.split('=')
             if (parts.size == 2 && PKG.matches(parts[0]) && MODE.matches(parts[1])) {
-                out[parts[0]] = parts[1].toIntOrNull() ?: MODE_STANDARD
+                out[parts[0]] = parts[1].toIntOrNull() ?: GameModes.STANDARD
             }
         }
         return out
@@ -90,7 +100,7 @@ object GameSpaceCodec {
 
     /** Any listed package is a game to GameListManager, so a mode below 1 is written as 1. */
     fun formatGames(games: Map<String, Int>): String =
-        games.entries.filter { valid(it.key) }.joinToString(";") { (pkg, mode) -> "$pkg=${mode.coerceAtLeast(MODE_STANDARD)}" }
+        games.entries.filter { valid(it.key) }.joinToString(";") { (pkg, mode) -> "$pkg=${mode.coerceAtLeast(GameModes.STANDARD)}" }
 
     fun parseDenied(raw: String?): Set<String> =
         raw?.split(';')?.map { it.trim() }?.filterTo(LinkedHashSet()) { valid(it) } ?: emptySet()

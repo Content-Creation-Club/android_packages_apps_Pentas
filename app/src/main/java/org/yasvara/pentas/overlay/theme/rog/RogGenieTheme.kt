@@ -41,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,17 +87,14 @@ import org.yasvara.pentas.overlay.theme.GamebarTheme
 import org.yasvara.pentas.overlay.theme.OverlayAnchor
 import org.yasvara.pentas.overlay.theme.ThemeQuickSwitcherOverlay
 import org.yasvara.pentas.overlay.theme.ThemeTileIcon
-import org.yasvara.pentas.overlay.theme.applyRogThermal
-import org.yasvara.pentas.overlay.theme.currentRogMode
+import org.yasvara.pentas.data.GameModes
 import org.yasvara.pentas.overlay.theme.formatWatts
 import org.yasvara.pentas.overlay.theme.openGameSettings
-import org.yasvara.pentas.overlay.theme.rememberBypassCharging
 import org.yasvara.pentas.overlay.theme.rememberMediaVolume
 import org.yasvara.pentas.overlay.theme.rttColor
 import org.yasvara.pentas.overlay.theme.themeAccent
 import org.yasvara.pentas.overlay.theme.themePanelAlpha
 import org.yasvara.pentas.overlay.ui.rememberClock
-import org.yasvara.pentas.telemetry.TelemetrySnapshot
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.label
@@ -112,19 +108,21 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private data class RogModePalette(
-    val title: String,
+    val gameMode: Int,
+    val icon: Int,
     val modeColor: Color,
     val barTrack: Color,
     val barFillBottom: Color,
     val sideLine: Color,
     val dotGlow: Color,
-)
+) {
+    val title get() = GameModes.nameOf(gameMode)
+}
 
 private val ROG_PALETTES = listOf(
-    RogModePalette("X-MODE", Color(0xFFFF0029), Color(0xFF4E0004), Color(0xFF551FE3), Color(0xFFFF0029), Color(0xFFBD0100)),
-    RogModePalette("DYNAMIC", Color(0xFFF94B00), Color(0xFF4D4D4D), Color(0xFF3A0AE6), Color(0xFF969696), Color(0xFFFF4A10)),
-    RogModePalette("ULTRA DURABLE", Color(0xFF00FF94), Color(0xFF4D4D4D), Color(0xFF620AE6), Color(0xFF969696), Color(0xFF00BD57)),
-    RogModePalette("ADVANCED", Color(0xFF4DB4FF), Color(0xFF4D4D4D), Color(0xFF76009F), Color(0xFF969696), Color(0xFF00AEFF)),
+    RogModePalette(GameModes.PERFORMANCE, R.drawable.sym_local_fire_department, Color(0xFFFF0029), Color(0xFF4E0004), Color(0xFF551FE3), Color(0xFFFF0029), Color(0xFFBD0100)),
+    RogModePalette(GameModes.STANDARD, R.drawable.sym_speed, Color(0xFFF94B00), Color(0xFF4D4D4D), Color(0xFF3A0AE6), Color(0xFF969696), Color(0xFFFF4A10)),
+    RogModePalette(GameModes.BATTERY, R.drawable.sym_battery_saver, Color(0xFF00FF94), Color(0xFF4D4D4D), Color(0xFF620AE6), Color(0xFF969696), Color(0xFF00BD57)),
 )
 
 private data class RogWingEntry(
@@ -281,7 +279,7 @@ private object RogPaths {
  * - Uses exact OEM vector paths (`main_panel_bg`, `main_panel_side_line`, `main_panel_sidebar_bg`,
  *   `main_panel_center_frame`, `sub_panel_background`, `sub_panel_expand_btn`) scaled in the native
  *   `2211 x 591` landscape coordinate system and rotated 90° edge-docked portrait spine.
- * - 4 dynamic ROG themes (`X-MODE #FF0029`, `DYNAMIC #F94B00`, `ULTRA DURABLE #00FF94`, `ADVANCED #4DB4FF`).
+ * - Three ROG palettes following the active game mode.
  * - White-hot neon wing perimeter halo, 6-segment diagonal CPU/GPU chevrons, dot-matrix radial orb,
  *   glowing white mode & GAME GENIE typography, angled `-2.5°`/`+2.5°` hex sliders, expandable upper
  *   Mode/Info deck, and Left (Toggles) & Right (Tools) wings fully populated with real Pentas features.
@@ -307,9 +305,7 @@ class RogGenieTheme @Inject constructor() : GamebarTheme {
         val pickerOpen by o.state.themePickerOpen
         val alpha = themePanelAlpha()
 
-        val pkg = o.pkg
-        LaunchedEffect(pkg) { if (pkg != null) o.state.profile.intValue = o.perApp.thermalProfile(pkg) }
-        val rogMode = currentRogMode(o.state.profile.intValue)
+        val rogMode = ROG_PALETTES.indexOfFirst { it.gameMode == o.state.gameMode.intValue }
         val rawPal = ROG_PALETTES[rogMode.coerceIn(0, ROG_PALETTES.lastIndex)]
         val modeColor by animateColorAsState(themeAccent(rawPal.modeColor), label = "rogModeCol")
         val pal = rawPal.copy(
@@ -323,9 +319,7 @@ class RogGenieTheme @Inject constructor() : GamebarTheme {
         val brightness by o.brightness.level
         val autoBright by o.brightness.auto
         val (volume, setVolume) = rememberMediaVolume()
-        val (_, bypassOn, toggleBypass) = rememberBypassCharging()
 
-        // Left/Top Wing: Pentas Quick Toggles + Bypass + Lock Brightness (always populated!)
         val leftWing = buildList {
             o.tiles.toggles.forEach { t ->
                 val on = t.observeEnabled().value
@@ -336,12 +330,6 @@ class RogGenieTheme @Inject constructor() : GamebarTheme {
                     }) { tint -> ThemeTileIcon(t, tint, 15.dp) },
                 )
             }
-            add(
-                RogWingEntry("rog_bypass", "Bypass", bypassOn, {
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    toggleBypass()
-                }) { tint -> Glyph(R.drawable.sym_bolt, tint, 15.dp) },
-            )
             add(
                 RogWingEntry("rog_lock_bright", "Lock Bright", !autoBright, {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -404,13 +392,13 @@ class RogGenieTheme @Inject constructor() : GamebarTheme {
                 },
                 onSelectMode = { idx ->
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    applyRogThermal(o, idx)
+                    o.selectGameMode(ROG_PALETTES[idx].gameMode)
                 },
                 onBrightness = o.brightness::set,
                 onVolume = setVolume,
                 onOpenTuner = {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    o.state.tuner(TunerTab.PERF)
+                    o.state.tuner(TunerTab.MODE)
                 },
                 onOpenSettings = {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -440,13 +428,13 @@ class RogGenieTheme @Inject constructor() : GamebarTheme {
                 },
                 onSelectMode = { idx ->
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    applyRogThermal(o, idx)
+                    o.selectGameMode(ROG_PALETTES[idx].gameMode)
                 },
                 onBrightness = o.brightness::set,
                 onVolume = setVolume,
                 onOpenTuner = {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    o.state.tuner(TunerTab.PERF)
+                    o.state.tuner(TunerTab.MODE)
                 },
                 onOpenSettings = {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -666,19 +654,13 @@ private fun RogLandscapeCockpit(
                     )
 
                     if (!subTabInfo) {
-                        // 4 Circular System Mode Buttons + Edit Square
-                        val modes = listOf(
-                            Triple(0, "X-Mode", R.drawable.sym_local_fire_department),
-                            Triple(1, "Dynamic", R.drawable.sym_speed),
-                            Triple(2, "Durable", R.drawable.sym_battery_saver),
-                            Triple(3, "Adv", R.drawable.sym_tune),
-                        )
+                        // 3 Circular System Mode Buttons + Edit Square
                         Row(
                             Modifier.weight(1f),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            modes.forEach { (idx, tip, iconRes) ->
+                            ROG_PALETTES.forEachIndexed { idx, mode ->
                                 val selected = idx == rogMode
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -696,7 +678,7 @@ private fun RogLandscapeCockpit(
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Glyph(iconRes, if (selected) Color.White else Color(0x99FFFFFF), 16.dp, tip)
+                                        Glyph(mode.icon, if (selected) Color.White else Color(0x99FFFFFF), 16.dp, mode.title)
                                     }
                                 }
                             }
@@ -806,7 +788,7 @@ private fun RogLandscapeCockpit(
                         .align(Alignment.Center)
                         .padding(top = uDp * 28f)
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { onSelectMode((rogMode + 1) % 4) }
+                        .clickable { onSelectMode((rogMode + 1) % ROG_PALETTES.size) }
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -1038,7 +1020,7 @@ private fun RogPortraitEdgeCockpit(
                         Column(
                             Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { onSelectMode((rogMode + 1) % 4) }
+                                .clickable { onSelectMode((rogMode + 1) % ROG_PALETTES.size) }
                                 .padding(vertical = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -1153,12 +1135,7 @@ private fun RogPortraitEdgeCockpit(
                 ) {
                     RogSubPanelPillSwitch(subTabInfo, pal.modeColor, onToggleSubInfo)
                     if (!subTabInfo) {
-                        listOf(
-                            Triple(0, "X-Mode", R.drawable.sym_local_fire_department),
-                            Triple(1, "Dynamic", R.drawable.sym_speed),
-                            Triple(2, "Durable", R.drawable.sym_battery_saver),
-                            Triple(3, "Advanced", R.drawable.sym_tune),
-                        ).forEach { (idx, name, icon) ->
+                        ROG_PALETTES.forEachIndexed { idx, mode ->
                             val sel = idx == rogMode
                             Row(
                                 Modifier
@@ -1171,8 +1148,8 @@ private fun RogPortraitEdgeCockpit(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Glyph(icon, if (sel) pal.modeColor else Color.White, 15.dp)
-                                Text(name, style = label(9.5.sp, if (sel) 700 else 500), color = Color.White, maxLines = 1)
+                                Glyph(mode.icon, if (sel) pal.modeColor else Color.White, 15.dp)
+                                Text(mode.title, style = label(9.5.sp, if (sel) 700 else 500), color = Color.White, maxLines = 1)
                             }
                         }
                     } else {

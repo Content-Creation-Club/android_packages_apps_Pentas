@@ -7,6 +7,7 @@ package org.yasvara.pentas.overlay
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import org.yasvara.pentas.data.GameModes
 import org.yasvara.pentas.ui.tuning.TunerPreviewController
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,7 +15,7 @@ import javax.inject.Singleton
 /** Where the open panel is. One page at a time; the rail stays. */
 enum class Page { HOME, WIDGETS, TUNER, BATTERY, BLUETOOTH, WIFI, PING, RECORD, EDIT, APPS }
 
-enum class TunerTab { PERF, GRAPHICS, KELIR, TOUCH, SOUND }
+enum class TunerTab { MODE, GRAPHICS, TOUCH, SOUND }
 
 /** The game home's live tiles, in tile order. */
 enum class Metric { FPS, CPU, GPU, RAM }
@@ -27,13 +28,9 @@ class OverlayState @Inject constructor() {
     val metric = mutableStateOf<Metric?>(null)
     val tunerTab = mutableStateOf(TunerTab.GRAPHICS)
     val tunerPreview = TunerPreviewController()
-    /** Kelir's fullscreen compare is up: the panel steps aside for the game. */
-    val comparing = mutableStateOf(false)
-    val profileList = mutableStateOf(false)
     /** In-sidebar quick theme switcher popover visibility. */
     val themePickerOpen = mutableStateOf(false)
-    /** The game's thermal profile index, loaded when the panel opens. */
-    val profile = mutableIntStateOf(0)
+    val gameMode = mutableIntStateOf(GameModes.STANDARD)
 
     val recording = mutableStateOf(false)
     val recordingSinceMs = mutableLongStateOf(0L)
@@ -53,7 +50,6 @@ class OverlayState @Inject constructor() {
     var onStatsRecord: (Boolean) -> Unit = {}
 
     fun open(p: Page) {
-        profileList.value = false
         themePickerOpen.value = false
         if (p != Page.TUNER) tunerPreview.dismiss()
         page.value = p
@@ -66,10 +62,8 @@ class OverlayState @Inject constructor() {
     fun reset() {
         page.value = Page.HOME
         metric.value = null
-        profileList.value = false
         themePickerOpen.value = false
         keyboard.value = false
-        comparing.value = false
         tunerPreview.dismiss()
     }
 }

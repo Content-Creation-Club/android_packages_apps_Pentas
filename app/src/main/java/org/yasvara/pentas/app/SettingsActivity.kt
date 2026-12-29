@@ -7,7 +7,6 @@ package org.yasvara.pentas.app
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.UserHandle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -41,7 +40,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -56,19 +54,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -81,19 +74,13 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.yasvara.pentas.R
 import org.yasvara.pentas.cache.AppIconCache
-import org.yasvara.pentas.charging.ChargingProfileListActivity
-import org.yasvara.pentas.charging.ChargingProfiles
 import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
+import org.yasvara.pentas.session.SessionService
 import org.yasvara.pentas.settings.fpsstats.FpsStatsActivity
-import org.yasvara.pentas.thermal.ThermalNodes
-import org.yasvara.pentas.thermal.ThermalProfiles
-import org.yasvara.pentas.thermal.custom.CustomProfileListActivity
-import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.Sym
@@ -101,10 +88,9 @@ import org.yasvara.pentas.ui.settings.PentasCustomizationStudio
 import org.yasvara.pentas.ui.theme.PentasTheme
 import org.yasvara.pentas.utils.rememberAppIconCache
 import kotlin.math.roundToInt
-import org.yasvara.pentas.device.DeviceSupport
 import org.yasvara.pentas.device.PlatformSupport
 
-/** Pentas settings: compact live session & global baseline banner, customization studio, library, performance, session rules. */
+/** Sidebar appearance, library and session settings. */
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface SettingsDeps {
@@ -142,8 +128,6 @@ private data class Overview(
     val videoApps: Int,
     val sessions: Int,
     val lastFps: Float?,
-    val thermal: String,
-    val chargingProfile: String,
     val liveAppLabel: String?,
 )
 
@@ -152,26 +136,7 @@ private fun loadOverview(context: Context, deps: SettingsDeps): Overview {
     val gameRows = rows.filter { it.kind == AppKind.GAME }
     val sessions = runCatching { deps.fpsStats().listSessions() }.getOrDefault(emptyList())
     val cr = context.contentResolver
-    val thermal = ThermalProfiles.nameOf(
-        Settings.System.getIntForUser(cr, ThermalProfiles.KEY_THERMAL_PROFILE, 0, UserHandle.USER_CURRENT),
-        Settings.System.getStringForUser(cr, ThermalProfiles.KEY_CUSTOM_PROFILES, UserHandle.USER_CURRENT),
-    )
-    val activeChgId = Settings.System.getStringForUser(
-        cr, ChargingProfiles.KEY_GLOBAL_PROFILE, UserHandle.USER_CURRENT
-    )?.takeIf { it.isNotEmpty() }
-    val chargingProfile = if (activeChgId == null) {
-        "Cool 90W"
-    } else {
-        runCatching {
-            val arr = org.json.JSONArray(
-                Settings.System.getStringForUser(cr, ChargingProfiles.KEY_CUSTOM_PROFILES, UserHandle.USER_CURRENT) ?: "[]"
-            )
-            (0 until arr.length()).map { arr.getJSONObject(it) }
-                .firstOrNull { it.optString("id") == activeChgId }
-                ?.optString("name")?.takeIf { it.isNotBlank() }
-        }.getOrNull() ?: "Custom"
-    }
-    val liveAppLabel = Settings.System.getString(cr, "pentas_session_live")
+    val liveAppLabel = Settings.System.getString(cr, SessionService.KEY_SESSION_LIVE)
         ?.takeIf { it.isNotEmpty() }
         ?.let { pkg ->
             runCatching {
@@ -185,8 +150,6 @@ private fun loadOverview(context: Context, deps: SettingsDeps): Overview {
         videoApps = rows.count { it.kind == AppKind.VIDEO },
         sessions = sessions.size,
         lastFps = sessions.maxByOrNull { it.startTimeMs }?.fpsAvg,
-        thermal = thermal,
-        chargingProfile = chargingProfile,
         liveAppLabel = liveAppLabel,
     )
 }
@@ -216,10 +179,7 @@ private fun PentasSettingsScreen(deps: SettingsDeps, revision: Int, onBack: () -
                 Icon(Sym.ArrowBack, contentDescription = "Back")
             }
             Spacer(Modifier.height(12.dp))
-            Hero(
-                overview = overview,
-                onOpenGlobal = { context.startActivity(Intent(context, GlobalActivity::class.java)) },
-            )
+            Hero(overview)
         }
 
         item { SectionLabel("Customization Studio") }
@@ -242,19 +202,9 @@ private fun PentasSettingsScreen(deps: SettingsDeps, revision: Int, onBack: () -
             }
         }
 
-        item { SectionLabel("Performance") }
+        item { SectionLabel("Statistics") }
         item {
             SessionsCard(overview) { context.startActivity(Intent(context, FpsStatsActivity::class.java)) }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThermalCard(overview?.thermal, Modifier.weight(1f)) {
-                    if (DeviceSupport.thermalDaemon) CustomProfileListActivity.start(context)
-                    else context.startActivity(Intent(context, GlobalActivity::class.java))
-                }
-                if (DeviceSupport.thermalDaemon) {
-                    ChargingCard(overview?.chargingProfile, revision, Modifier.weight(1f)) { ChargingProfileListActivity.start(context) }
-                }
-            }
         }
 
         item { SectionLabel("During a session") }
@@ -293,19 +243,11 @@ private fun PentasSettingsScreen(deps: SettingsDeps, revision: Int, onBack: () -
     }
 }
 
-// ── Compact Live Session & Global Baseline Hero (no duplicate mockup) ───────────────────
-
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Hero(overview: Overview?, onOpenGlobal: () -> Unit) {
+private fun Hero(overview: Overview?) {
     val cs = MaterialTheme.colorScheme
-    val haptics = LocalPentasHaptics.current
     val live = overview?.liveAppLabel
-    val baselineSummary = if (overview != null) {
-        "${overview.thermal} · ${overview.chargingProfile}"
-    } else {
-        "Clocks, thermal & charging defaults"
-    }
 
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(cs.surfaceContainer)
@@ -340,42 +282,6 @@ private fun Hero(overview: Overview?, onOpenGlobal: () -> Unit) {
                     bg = if (live != null) cs.primary else cs.surfaceContainerHigh,
                     fg = if (live != null) cs.onPrimary else cs.onSurfaceVariant,
                 )
-            }
-
-            // Direct Global Baseline shortcut bar inside Hero
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(cs.surfaceContainerHigh)
-                    .clickable(role = Role.Button) {
-                        haptics.play(HapticToken.TapLight)
-                        onOpenGlobal()
-                    }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(cs.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Glyph(R.drawable.sym_tune, cs.onPrimaryContainer, 18.dp)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("Global baseline", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-                    Text(
-                        baselineSummary,
-                        fontSize = 12.sp,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(Sym.KeyboardArrowRight, null, tint = cs.onSurfaceVariant)
             }
         }
     }
@@ -512,145 +418,6 @@ private fun SessionsCard(overview: Overview?, onClick: () -> Unit) {
                 overview?.lastFps?.let {
                     Text("Last game averaged ${it.roundToInt()} fps", fontSize = 13.sp,
                         color = cs.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ThermalCard(name: String?, modifier: Modifier, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    BentoCard(modifier.height(196.dp), onClick = onClick) {
-        Column(Modifier.fillMaxSize()) {
-            CardLabel("Thermal")
-            Spacer(Modifier.height(6.dp))
-            Text(name ?: "–", fontSize = 17.sp, color = cs.onSurface, maxLines = 2,
-                overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.weight(1f))
-            val curve = cs.primary
-            val axis = cs.outlineVariant
-            Canvas(Modifier.fillMaxWidth().height(64.dp)) {
-                val w = size.width
-                val h = size.height
-                drawLine(axis, Offset(0f, h - 2), Offset(w, h - 2), 2.dp.toPx())
-                val p = Path().apply {
-                    moveTo(4f, h * 0.2f)
-                    lineTo(w * 0.45f, h * 0.2f)
-                    cubicTo(w * 0.62f, h * 0.2f, w * 0.66f, h * 0.62f, w * 0.78f, h * 0.7f)
-                    cubicTo(w * 0.86f, h * 0.76f, w * 0.92f, h * 0.78f, w - 4f, h * 0.78f)
-                }
-                drawPath(p, curve, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
-                drawCircle(curve, 5.dp.toPx(), Offset(w * 0.45f, h * 0.2f))
-            }
-        }
-    }
-}
-
-private val BYPASS_MODES = listOf(
-    ThermalNodes.BYPASS_MODE_OFF to "Off",
-    ThermalNodes.BYPASS_MODE_AUTO to "Games",
-    ThermalNodes.BYPASS_MODE_GAMES_VIDEO to "Video",
-    ThermalNodes.BYPASS_MODE_FORCE to "Always",
-)
-
-@Composable
-private fun ChargingCard(
-    profileName: String?,
-    revision: Int,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val cr = LocalContext.current.contentResolver
-    val haptics = LocalPentasHaptics.current
-    var bypassMode by remember(revision) {
-        mutableIntStateOf(
-            Settings.System.getIntForUser(
-                cr, ThermalProfiles.KEY_BYPASS_CHARGING, ThermalNodes.BYPASS_MODE_OFF,
-                UserHandle.USER_CURRENT,
-            )
-        )
-    }
-    val bypass = bypassMode != ThermalNodes.BYPASS_MODE_OFF
-    val bypassLabel = when (bypassMode) {
-        ThermalNodes.BYPASS_MODE_FORCE -> "Bypass: Always"
-        ThermalNodes.BYPASS_MODE_AUTO -> "Bypass: Games"
-        ThermalNodes.BYPASS_MODE_GAMES_VIDEO -> "Bypass: Games + video"
-        else -> "Bypass off"
-    }
-    BentoCard(modifier.height(196.dp), onClick = onClick) {
-        Column(Modifier.fillMaxSize()) {
-            CardLabel("Charging")
-            Spacer(Modifier.height(6.dp))
-            Text(profileName ?: "Cool 90W", fontSize = 17.sp, color = cs.onSurface,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(bypassLabel, fontSize = 12.sp,
-                color = if (bypass) cs.primary else cs.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.weight(1f))
-
-            // Charger → SoC diagram
-            val active = cs.primary
-            val idle = cs.outlineVariant
-            Canvas(Modifier.fillMaxWidth().height(34.dp)) {
-                val h = size.height
-                val w = size.width
-                drawLine(active, Offset(0f, h / 2), Offset(w * 0.28f, h / 2), 3.5.dp.toPx(), StrokeCap.Round)
-                drawRoundRect(
-                    active,
-                    Offset(w * 0.28f, h * 0.18f),
-                    Size(w * 0.30f, h * 0.64f),
-                    CornerRadius(7.dp.toPx()),
-                    style = Stroke(2.5.dp.toPx()),
-                )
-                drawLine(
-                    if (bypass) idle else active,
-                    Offset(w * 0.58f, h / 2),
-                    Offset(w * 0.84f, h / 2),
-                    3.5.dp.toPx(),
-                    StrokeCap.Round,
-                    pathEffect = if (bypass) PathEffect.dashPathEffect(floatArrayOf(2f, 12f)) else null,
-                )
-                drawRoundRect(
-                    if (bypass) idle else active,
-                    Offset(w * 0.86f, h * 0.22f),
-                    Size(w * 0.12f, h * 0.56f),
-                    CornerRadius(4.dp.toPx()),
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-
-            // 4-Mode Smart Bypass quick-selector pills (fully synced with GlobalActivity)
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                BYPASS_MODES.forEach { (mode, shortLabel) ->
-                    val selected = bypassMode == mode
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) cs.primary else cs.surfaceContainerHighest)
-                            .clickable(role = Role.RadioButton) {
-                                haptics.play(HapticToken.ChipSelect)
-                                bypassMode = mode
-                                Settings.System.putIntForUser(
-                                    cr, ThermalProfiles.KEY_BYPASS_CHARGING, mode, UserHandle.USER_CURRENT
-                                )
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            shortLabel,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
                 }
             }
         }

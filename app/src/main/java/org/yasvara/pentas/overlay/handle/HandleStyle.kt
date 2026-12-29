@@ -47,8 +47,7 @@ enum class HandleStyle(
 enum class HandleQuickAction(val key: String, val label: String) {
     NONE("none", "Off"),
     SCREENSHOT("screenshot", "Screenshot"),
-    TOGGLE_BYPASS("toggle_bypass", "Toggle Bypass"),
-    NEXT_THERMAL("next_thermal", "Next Thermal");
+    NEXT_GAME_MODE("next_game_mode", "Next game mode");
 
     companion object {
         private val byKey: Map<String, HandleQuickAction> = entries.associateBy { it.key }

@@ -31,8 +31,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,13 +60,11 @@ import org.yasvara.pentas.overlay.handle.HandleVisual
 import org.yasvara.pentas.overlay.handle.rememberHandleConfig
 import org.yasvara.pentas.overlay.theme.OverlayAnchor
 import org.yasvara.pentas.session.SidebarMode
-import org.yasvara.pentas.thermal.ThermalNodes
-import org.yasvara.pentas.thermal.ThermalProfiles
+import org.yasvara.pentas.data.GameModes
 import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.PentasHaptics
-import org.yasvara.pentas.ui.tuning.KelirCompare
 import org.yasvara.pentas.ui.tuning.LocalTunerPreview
 import org.yasvara.pentas.overlay.capture.HideFromCapture
 import javax.inject.Inject
@@ -119,7 +119,7 @@ class Sidebar @Inject constructor(
     private val panelOpen = mutableStateOf(false)
     private val closing = mutableStateOf(false)
     private var ignoreOutsideUntilMs = 0L
-    private var mode = SidebarMode.MODE_NONE
+    private var mode by mutableIntStateOf(SidebarMode.MODE_NONE)
     private var pkg: String? = null
 
     private val goIdle = Runnable { idle.value = true }
@@ -158,8 +158,15 @@ class Sidebar @Inject constructor(
         GameScreenshotUtil.registerOverlay(hide = { setVisible(false) }, show = { setVisible(true) })
     }
 
+    private fun refreshGameMode() {
+        if (mode != SidebarMode.MODE_GAME) return
+        val game = pkg ?: return
+        state.gameMode.intValue = overlay.perApp.gameMode(game)
+    }
+
     fun modeChanged(sessionMode: Int) {
         mode = sessionMode
+        refreshGameMode()
         state.home()
         applyGestureLock(settings.lockBottomGesture)
     }
@@ -263,19 +270,12 @@ class Sidebar @Inject constructor(
         when (action) {
             HandleQuickAction.NONE -> Unit
             HandleQuickAction.SCREENSHOT -> ScreenshotUtil.takeScreenshot(context)
-            HandleQuickAction.TOGGLE_BYPASS -> {
-                val cr = context.contentResolver
-                val cur = Settings.System.getIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, 0, UserHandle.USER_CURRENT)
-                val next = if (cur != ThermalNodes.BYPASS_MODE_OFF) ThermalNodes.BYPASS_MODE_OFF else ThermalNodes.BYPASS_MODE_FORCE
-                Settings.System.putIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, next, UserHandle.USER_CURRENT)
-            }
-            HandleQuickAction.NEXT_THERMAL -> {
+            HandleQuickAction.NEXT_GAME_MODE -> {
+                if (mode != SidebarMode.MODE_GAME) return
                 val game = pkg ?: return
-                val cycle = listOf(ThermalProfiles.PROFILE_AUTO, ThermalProfiles.PROFILE_BATTERY_SAVER, 3, ThermalProfiles.PROFILE_PERFORMANCE)
-                val cur = overlay.perApp.thermalProfile(game)
-                val next = cycle[(cycle.indexOf(cur) + 1).mod(cycle.size)]
-                overlay.perApp.setThermalProfile(game, next)
-                state.profile.intValue = next
+                val choices = GameModes.ALL
+                val current = overlay.perApp.gameMode(game)
+                overlay.selectGameMode(choices[(choices.indexOf(current) + 1) % choices.size])
             }
         }
     }
@@ -456,7 +456,6 @@ class Sidebar @Inject constructor(
                 if (e.action == MotionEvent.ACTION_OUTSIDE &&
                     panelOpen.value &&
                     SystemClock.uptimeMillis() >= ignoreOutsideUntilMs &&
-                    !state.comparing.value &&
                     !overlay.widgets.editing.value
                 ) close()
                 false
@@ -530,6 +529,7 @@ class Sidebar @Inject constructor(
         main.removeCallbacks(forceRemove)
         main.removeCallbacks(goIdle)
         closing.value = false
+        refreshGameMode()
         state.home()
         ignoreOutsideUntilMs = SystemClock.uptimeMillis() + 350L
         panelOpen.value = true
@@ -660,12 +660,12 @@ class Sidebar @Inject constructor(
         val left by onLeft
         val shut by closing
         val keyboard by state.keyboard
-        val comparing by state.comparing
-        val editing by overlay.widgets.editing
+        val compactForEdit by overlay.widgets.editing
         val page by state.page
         val metric by state.metric
         val np by overlay.media.now
-        val activeThemeId by settings.themeIdState
+        val themeId by settings.themeIdState
+        val activeThemeId = if (mode == SidebarMode.MODE_GAME) themeId else "yasvara"
         val activeTheme = remember(activeThemeId) { overlay.themes.find(activeThemeId) }
         val isBottomCockpit = activeTheme.anchor == OverlayAnchor.BOTTOM_CENTER && page == Page.HOME
 
@@ -683,7 +683,6 @@ class Sidebar @Inject constructor(
                 overlay.widgets.editing.value = false
             }
         }
-        val compactForEdit = editing && !comparing
         val blurEnabled by settings.enableWindowBlurState
         LaunchedEffect(open, keyboard, compactForEdit, isBottomCockpit, left, blurEnabled) {
             if (!open) return@LaunchedEffect
@@ -707,12 +706,6 @@ class Sidebar @Inject constructor(
         // The window stays warm between openings, its content doesn't: composed while hidden, the
         // tiles, cards and animations would keep polling and drawing through the whole game.
         if (!open) return
-
-        val game = pkg
-        if (comparing && game != null) {
-            KelirCompare(game, onBack = { state.comparing.value = false }, onDone = { close() })
-            return
-        }
 
         val cfg = LocalConfiguration.current
         val isLand = cfg.screenWidthDp > cfg.screenHeightDp

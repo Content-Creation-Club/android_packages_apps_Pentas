@@ -37,7 +37,7 @@ val ChartTextDim = Color(0xFF808090)
 // ── Data classes for chart input ──
 
 data class ChartLine(
-    val values: List<Float>,
+    val values: List<Float?>,
     val color: Color,
     val label: String,
     val dashed: Boolean = false,
@@ -87,6 +87,7 @@ fun ChartCard(
 
 // ── Multi-Line Time Series Chart ──
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TimeSeriesChart(
     lines: List<ChartLine>,
@@ -204,9 +205,10 @@ fun TimeSeriesChart(
         if (showLegend) {
             Spacer(modifier = Modifier.height(6.dp))
             val allLines = lines + rightAxisLines
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 allLines.forEach { line ->
                     Row(
@@ -240,17 +242,23 @@ private fun DrawScope.drawChartLine(
     yMin: Float,
     yMax: Float,
 ) {
-    if (line.values.size < 2) return
+    if (line.values.isEmpty()) return
 
     val path = Path()
     val yRange = (yMax - yMin).coerceAtLeast(0.01f)
 
     for (i in line.values.indices) {
+        val value = line.values[i] ?: continue
         val x = leftMargin + chartWidth * i / (line.values.size - 1).coerceAtLeast(1)
-        val normalized = ((line.values[i] - yMin) / yRange).coerceIn(0f, 1f)
+        val normalized = ((value - yMin) / yRange).coerceIn(0f, 1f)
         val y = topMargin + chartHeight * (1f - normalized)
 
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        // Missing readings break the curve. A single reading still gets a visible point.
+        when {
+            line.values.getOrNull(i - 1) != null -> path.lineTo(x, y)
+            line.values.getOrNull(i + 1) != null -> path.moveTo(x, y)
+            else -> drawCircle(line.color, 1.5.dp.toPx(), Offset(x, y))
+        }
     }
 
     val pathEffect = if (line.dashed) {
@@ -476,14 +484,13 @@ fun ThreadStatsRow(
     }
 }
 
-// ── Device Info Card (Platform / Model / OS / Profile) ──
+// ── Device Info Card (Platform / Model / OS) ──
 
 @Composable
 fun DeviceInfoCard(
     platform: String,
     model: String,
     osVersion: String,
-    profile: String,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -497,7 +504,6 @@ fun DeviceInfoCard(
         DeviceInfoItem("Platform", platform)
         DeviceInfoItem("Model", model)
         DeviceInfoItem("OS", osVersion)
-        DeviceInfoItem("Profile", profile)
     }
 }
 

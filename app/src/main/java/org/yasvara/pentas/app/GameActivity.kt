@@ -7,8 +7,6 @@ package org.yasvara.pentas.app
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.UserHandle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -31,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,41 +61,40 @@ import kotlinx.coroutines.withContext
 import org.yasvara.pentas.R
 import org.yasvara.pentas.cache.AppIconCache
 import org.yasvara.pentas.cache.BannerBitmapCache
-import org.yasvara.pentas.charging.ChargingProfileRepository
 import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
+import org.yasvara.pentas.data.GameModes
 import org.yasvara.pentas.data.PerAppSettingStore
 import org.yasvara.pentas.data.banner.GameBannerRepository
-import org.yasvara.pentas.kelir.Kelir
-import org.yasvara.pentas.thermal.PerfTuner
-import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.HapticToken
-import org.yasvara.pentas.ui.kit.Kit
-import org.yasvara.pentas.ui.kit.ListItem
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.Sym
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.theme.PentasTheme
-import org.yasvara.pentas.ui.tuning.GameClocks
 import org.yasvara.pentas.ui.tuning.GraphicsEditor
-import org.yasvara.pentas.ui.tuning.KelirEditor
 import org.yasvara.pentas.ui.tuning.LocalTunerPreview
 import org.yasvara.pentas.ui.tuning.SoundEditor
 import org.yasvara.pentas.ui.tuning.TouchEditor
 import org.yasvara.pentas.ui.tuning.TunerPreviewCard
 import org.yasvara.pentas.ui.tuning.TunerPreviewController
-import org.yasvara.pentas.device.DeviceSupport
-import org.yasvara.pentas.device.PlatformSupport
 
-/** One game's page: widescreen banner identity, launch, tuning, and safe reset to global defaults. */
+/** Launch a game or edit its mode and per-app settings. */
 class GameActivity : ComponentActivity() {
+    private val resumeTick = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val pkg = intent.getStringExtra(EXTRA_PACKAGE) ?: return finish()
-        setContent { PentasTheme { GameScreen(pkg, ::finish) } }
+        setContent { PentasTheme { GameScreen(pkg, resumeTick.intValue, ::finish) } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick.intValue++
     }
 
     companion object {
@@ -112,10 +108,7 @@ class GameActivity : ComponentActivity() {
 @InstallIn(SingletonComponent::class)
 interface GameDeps {
     fun perApp(): PerAppSettingStore
-    fun perf(): PerfTuner
     fun appLists(): AppLists
-    fun charging(): ChargingProfileRepository
-    fun kelir(): Kelir
     fun icons(): AppIconCache
     fun banners(): GameBannerRepository
     fun bitmaps(): BannerBitmapCache
@@ -123,14 +116,14 @@ interface GameDeps {
 }
 
 private enum class Part(val title: String) {
-    GRAPHICS("Graphics"), KELIR("Kelir"), PERFORMANCE("Performance"), THERMAL("Thermal profile"), TOUCH("Touch"),
-    SOUND("Sound"), CHARGING("Charging"),
+    GRAPHICS("Graphics"), TOUCH("Touch"), SOUND("Sound"),
 }
 
 @Composable
-private fun GameScreen(pkg: String, finish: () -> Unit) {
+private fun GameScreen(pkg: String, revision: Int, finish: () -> Unit) {
     val ctx = LocalContext.current
     val deps = remember { EntryPointAccessors.fromApplication(ctx.applicationContext, GameDeps::class.java) }
+    val listed = remember(pkg, revision) { deps.appLists().kindOf(pkg) == AppKind.GAME }
     var part by remember { mutableStateOf<Part?>(null) }
     val preview = remember { TunerPreviewController() }
     LaunchedEffect(part) { preview.dismiss() }
@@ -139,16 +132,12 @@ private fun GameScreen(pkg: String, finish: () -> Unit) {
     CompositionLocalProvider(LocalTunerPreview provides preview) {
         Box(Modifier.fillMaxSize()) {
             AnimatedContent(part, label = "part") { p ->
-                if (p == null) Overview(pkg, deps, onOpen = { part = it }, finish = finish)
+                if (p == null) Overview(pkg, deps, listed, revision, onOpen = { part = it }, finish = finish)
                 else Screen(p.title, onBack = { part = null }) {
                     when (p) {
-                        Part.GRAPHICS -> GraphicsEditor(pkg)
-                        Part.KELIR -> KelirEditor(pkg, comfortable = true)
-                        Part.PERFORMANCE -> GameClocks(pkg)
-                        Part.THERMAL -> ThermalList(pkg, deps.perApp())
+                        Part.GRAPHICS -> GraphicsEditor(pkg, game = listed)
                         Part.TOUCH -> TouchEditor(pkg, pad = false)
                         Part.SOUND -> SoundEditor(pkg)
-                        Part.CHARGING -> ChargingList(pkg, deps.charging())
                     }
                 }
             }
@@ -165,7 +154,14 @@ private fun GameScreen(pkg: String, finish: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish: () -> Unit) {
+private fun Overview(
+    pkg: String,
+    deps: GameDeps,
+    listed: Boolean,
+    revision: Int,
+    onOpen: (Part) -> Unit,
+    finish: () -> Unit,
+) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val pm = ctx.packageManager
@@ -177,22 +173,13 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
         if (value == null) value = withContext(Dispatchers.IO) { deps.icons().icon(pkg, 192) }
     }
     val banner = rememberGameBanner(pkg, deps.banners(), deps.bitmaps(), deps.settings(), reqW = 960)
-    val listed = remember(pkg, rev) { deps.appLists().kindOf(pkg) == AppKind.GAME }
-
     val perApp = deps.perApp()
-    val scale = remember(pkg, rev) { perApp.resolution(pkg) }
-    val customJson = remember(rev) {
-        Settings.System.getStringForUser(ctx.contentResolver, ThermalProfiles.KEY_CUSTOM_PROFILES, UserHandle.USER_CURRENT)
-    }
-    val thermalIdx = remember(pkg, rev) { perApp.thermalProfile(pkg) }
-    val thermalLabel = remember(thermalIdx, customJson) {
-        if (thermalIdx == ThermalProfiles.PROFILE_INHERIT) "Follow global"
-        else ThermalProfiles.nameOf(thermalIdx, customJson)
-    }
-    val clockScopeLabel = remember(pkg, rev) {
-        if (deps.perf().clockScope(pkg) == PerfTuner.ClockScope.GLOBAL) "Global clocks" else "Own clocks"
-    }
-    val resLabel = if (scale == "1.0") "Native" else "${scale}×"
+    val resLabel = if (listed) {
+        produceState<String?>(null, pkg, revision, rev) {
+            val scale = withContext(Dispatchers.IO) { perApp.resolution(pkg) }
+            value = if (scale == "1.0") "Native" else "${scale}×"
+        }.value
+    } else null
 
     Screen(name, onBack = finish) {
         // Widescreen 16:9 banner + identity card (connected flat M3E split)
@@ -219,8 +206,7 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    BannerStatusPill(thermalLabel)
-                    BannerStatusPill(resLabel)
+                    resLabel?.let { BannerStatusPill(it) }
                 }
             }
 
@@ -255,7 +241,7 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            if (listed) "Game · $clockScopeLabel" else "App · $clockScopeLabel",
+                            if (listed) "Game" else "App",
                             style = label(13.sp, 600),
                             color = cs.primary,
                         )
@@ -278,29 +264,27 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Glyph(R.drawable.sym_play_arrow, cs.onPrimary, 20.dp)
-                        Text("Play", style = label(16.sp, 650), color = cs.onPrimary, textAlign = TextAlign.Center)
+                        Text(if (listed) "Play" else "Open", style = label(16.sp, 650), color = cs.onPrimary, textAlign = TextAlign.Center)
                     }
                 }
             }
         }
 
-        val kelirLabel = if (!PlatformSupport.framefx) null else remember(pkg, rev) {
-            deps.kelir().slots(pkg).let { s ->
-                s.running?.let { "Slot ${s.active + 1} · ${it.nodes.size} filters" } ?: "Off"
-            }
+        if (listed) {
+            Text("Game mode", style = label(14.sp, 600), color = cs.primary)
+            Segmented(
+                options = GameModes.ALL.map { GameModes.nameOf(it) to it },
+                selected = remember(pkg, revision, rev) { perApp.gameMode(pkg) },
+                onSelect = {
+                    perApp.setGameMode(pkg, it)
+                    rev++
+                },
+            )
         }
-        val chargingLabel = remember(pkg, rev) {
-            deps.charging().getAppProfileId(pkg)?.let { id -> deps.charging().getById(id)?.name } ?: "Follow global"
-        }
-        // Kelir runs in framefx; charging curves need the Yasvara thermal daemon.
         val rows = listOfNotNull(
             Triple(Part.GRAPHICS, Sym.AspectRatio, resLabel),
-            if (PlatformSupport.framefx) Triple(Part.KELIR, Sym.Palette, kelirLabel) else null,
-            Triple(Part.PERFORMANCE, Sym.Speed, clockScopeLabel),
-            Triple(Part.THERMAL, Sym.Thermostat, thermalLabel),
-            Triple(Part.TOUCH, Sym.TouchApp, null),
+            if (listed) Triple(Part.TOUCH, Sym.TouchApp, null) else null,
             Triple(Part.SOUND, Sym.GraphicEq, null),
-            if (DeviceSupport.thermalDaemon) Triple(Part.CHARGING, Sym.BatteryChargingFull, chargingLabel) else null,
         )
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             rows.forEachIndexed { i, (p, ic, v) -> NavRow(ic, p.title, v, i, rows.size) { onOpen(p) } }
@@ -316,10 +300,6 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
                     .clickable(role = Role.Button) {
                         haptics.play(HapticToken.WarningAlert)
                         perApp.removeAllForPackage(pkg)
-                        deps.perf().setClockScope(pkg, PerfTuner.ClockScope.GLOBAL)
-                        deps.perf().saveProfileFor(pkg, PerfTuner.PerfProfile())
-                        deps.charging().setAppProfileId(pkg, null)
-                        deps.charging().applyActiveProfile(pkg)
                         rev++
                     }
                     .padding(horizontal = 18.dp, vertical = 15.dp),
@@ -327,7 +307,7 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Glyph(R.drawable.sym_restart_alt, cs.onSurface, 18.dp)
-                Text("Reset tuning to global defaults", style = label(14.sp, 600), color = cs.onSurface)
+                Text("Reset tuning", style = label(14.sp, 600), color = cs.onSurface)
             }
 
             if (listed) {
@@ -367,48 +347,4 @@ private fun BannerStatusPill(text: String) {
         color = cs.onSurface,
         maxLines = 1,
     )
-}
-
-@Composable
-private fun Choice(title: String, selected: Boolean, index: Int, count: Int, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    ListItem(
-        title = title, shape = Kit.connected(index, count, 24.dp, 6.dp), selected = selected,
-        modifier = Modifier.height(56.dp),
-        trailing = if (selected) ({ Icon(Sym.Check, null, tint = cs.onSecondaryContainer) }) else null,
-        onClick = onClick,
-    )
-}
-
-@Composable
-private fun ThermalList(pkg: String, perApp: PerAppSettingStore) {
-    val ctx = LocalContext.current
-    var current by remember { mutableIntStateOf(perApp.thermalProfile(pkg)) }
-    val options = remember {
-        ThermalProfiles.options(
-            Settings.System.getStringForUser(ctx.contentResolver, ThermalProfiles.KEY_CUSTOM_PROFILES, UserHandle.USER_CURRENT),
-            firstName = "Follow global",
-        )
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        options.forEachIndexed { i, o ->
-            Choice(o.name, o.index == current, i, options.size) { current = o.index; perApp.setThermalProfile(pkg, o.index) }
-        }
-    }
-}
-
-@Composable
-private fun ChargingList(pkg: String, repo: ChargingProfileRepository) {
-    val profiles = remember { repo.loadAll() }
-    var current by remember { mutableStateOf(repo.getAppProfileId(pkg)) }
-    val ids = listOf<String?>(null) + profiles.map { it.id }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        ids.forEachIndexed { i, id ->
-            Choice(profiles.firstOrNull { it.id == id }?.name ?: "Follow global", id == current, i, ids.size) {
-                current = id
-                repo.setAppProfileId(pkg, id)
-                repo.applyActiveProfile(pkg)
-            }
-        }
-    }
 }

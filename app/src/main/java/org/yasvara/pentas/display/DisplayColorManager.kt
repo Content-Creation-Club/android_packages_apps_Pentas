@@ -6,53 +6,39 @@ package org.yasvara.pentas.display
 
 import android.content.Context
 import android.hardware.display.ColorDisplayManager
-import org.yasvara.pentas.device.DeviceProfile
-import org.yasvara.pentas.device.DeviceProfiles
+import android.hardware.display.ColorDisplayManager.COLOR_MODE_AUTOMATIC
+import android.hardware.display.ColorDisplayManager.COLOR_MODE_BOOSTED
+import android.hardware.display.ColorDisplayManager.COLOR_MODE_NATURAL
+import android.hardware.display.ColorDisplayManager.COLOR_MODE_SATURATED
 
-/** Applies a game's display colour mode and restores the user's mode afterwards. */
-class DisplayColorManager private constructor(
-    context: Context,
-    private val deviceProfile: DeviceProfile,
-) {
-    private val cdm: ColorDisplayManager? = runCatching {
-        context.getSystemService(ColorDisplayManager::class.java)
-    }.getOrNull()
-
-    private var originalColorMode: Int? = null
-
-    fun applyForGame(style: Int) {
-        if (cdm == null) return
-        if (originalColorMode == null) {
-            originalColorMode = runCatching { cdm?.colorMode }.getOrNull()
+/** Only override an explicitly selected, supported mode, and restore it when the session ends. */
+class DisplayColorManager(context: Context) {
+    private val manager = context.getSystemService(ColorDisplayManager::class.java)
+    private val modes = listOf(
+        COLOR_MODE_BOOSTED, COLOR_MODE_SATURATED, COLOR_MODE_AUTOMATIC, COLOR_MODE_NATURAL,
+    )
+    private val available = context.resources.getIntArray(com.android.internal.R.array.config_availableColorModes)
+    val styles = listOf("Default" to 0) + listOf("Boosted", "Saturated", "Auto", "Natural")
+        .mapIndexedNotNull { index, label ->
+            if (modes[index] in available) label to (index + 1) else null
         }
-        applyStyle(style)
-    }
 
+    private var original: Int? = null
+
+    @Synchronized
     fun applyStyle(style: Int) {
-        if (cdm == null) return
-        val target = deviceProfile.colorModeMap[style] ?: return
-        runCatching { cdm?.setColorMode(target) }
+        val target = modes.getOrNull(style - 1)?.takeIf { it in available }
+        if (target == null) return restore()
+        runCatching {
+            if (original == null) original = manager.colorMode
+            manager.setColorMode(target)
+        }
     }
 
+    @Synchronized
     fun restore() {
-        if (cdm == null) return
-        originalColorMode?.let {
-            runCatching { cdm?.setColorMode(it) }
-        }
-        originalColorMode = null
-    }
-
-    companion object {
-        @Volatile
-        private var INSTANCE: DisplayColorManager? = null
-
-        fun get(context: Context): DisplayColorManager {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: DisplayColorManager(
-                    context.applicationContext,
-                    DeviceProfiles.get(context.applicationContext)
-                ).also { INSTANCE = it }
-            }
-        }
+        val mode = original ?: return
+        runCatching { manager.setColorMode(mode) }
+        original = null
     }
 }

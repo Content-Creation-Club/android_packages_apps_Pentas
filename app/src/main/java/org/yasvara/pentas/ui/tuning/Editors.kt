@@ -8,7 +8,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -35,36 +34,28 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.yasvara.pentas.audio.DolbyBridge
 import org.yasvara.pentas.data.AngleDriver
-import org.yasvara.pentas.data.PerAppSettingStore
 import org.yasvara.pentas.data.RenderResolutionState
 import org.yasvara.pentas.data.encodeRenderScale
-import org.yasvara.pentas.thermal.PerfTuner
-import org.yasvara.pentas.touch.GameTouchModeManager
 import org.yasvara.pentas.touch.RateMeter
 import org.yasvara.pentas.touch.TouchDebuggerActivity
 import org.yasvara.pentas.ui.kit.Block
 import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
-import org.yasvara.pentas.ui.kit.RangeSlider
-import org.yasvara.pentas.ui.kit.Section
 import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.SettingRow
 import org.yasvara.pentas.ui.kit.Slider
@@ -77,26 +68,15 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import org.yasvara.pentas.device.PlatformSupport
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 
-private fun factor(f: Float): String =
-    if (abs(f - 1f) < 0.001f) "1.0" else "%.2f".format(f).trimEnd('0').trimEnd('.').let { if ('.' in it) it else "$it.0" }
-
-private val SSAA = listOf(1.25f, 1.5f, 2f)
-// Stops of the slider below, named as upscalers name them.
 private val RENDER_PRESETS = listOf(
     "Native" to 1f, "Quality" to 0.75f, "Balanced" to 0.65f, "Performance" to 0.5f, "Ultra" to 0.35f,
 )
-private const val ALIH_TARGET = "alih_target_language"
 
 @Composable fun LiveTag() = Tag("Live")
 @Composable fun RestartTag() = Tag("Restart", warn = true)
-/** How far a feature reaches into the game, for its anti-cheat: nothing, its memory, its code. */
-@Composable fun SafeTag() = Tag("Safe")
-@Composable fun CautionTag() = Tag("Caution", warn = true)
-@Composable fun RiskTag() = Tag("Risk", risk = true)
 
 // ── graphics ──────────────────────────────────────────────────────────────
 
@@ -145,7 +125,6 @@ fun GraphicsEditor(pkg: String, game: Boolean = true) {
                 state == null -> Tag("Checking")
                 !state.available -> Tag("Unavailable", warn = true)
                 applying -> Tag("Applying")
-                state.live -> LiveTag()
                 else -> RestartTag()
             }
         }, value = "%.2f×".format(scale))
@@ -159,107 +138,31 @@ fun GraphicsEditor(pkg: String, game: Boolean = true) {
         }
         Slider(min(scale, 1f), { scale = it }, range = 0.25f..1f, steps = 14, onCommit = ::commit,
             description = "Render resolution", enabled = ready)
-        // Supersampling needs PentasService; GameManager only scales down.
-        if (state != null && state.max > 1f) {
-            SettingRow("Supersampling") {}
-            Segmented(
-                listOf("Off" to 1f) + SSAA.map { "${factor(it)}×" to it },
-                selected = SSAA.firstOrNull { it == scale } ?: 1f,
-                onSelect = { if (ready && (it > 1f || scale > 1f)) commit(it) },
-            )
-        }
         Text(
             resolutionError ?: state?.unavailableReason
-                ?: if (state?.live == true) "Changes game rendering detail, not screen resolution."
-                else "Changes game rendering detail, not screen resolution. Fully close and reopen the game to apply.",
+                ?: "Fully close and reopen the game to apply the new render resolution.",
             style = label(11.sp),
             color = if (resolutionError == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         )
     }
-    // Upscale, texture and shading run in framefx.
-    val framefx = PlatformSupport.framefx
-    if (game && framefx) UpscaleEditor(pkg)
-    if (game && framefx) TextureEditor(pkg)
-    if (game && framefx) ShadingEditor(pkg)
-    Block(padding = 10.dp) {
-        var style by remember(pkg) { mutableIntStateOf(t.perApp().displayStyle(pkg)) }
+    if (perApp.displayStyles.size > 1) Block(padding = 10.dp) {
+        var style by remember(pkg) { mutableIntStateOf(perApp.displayStyle(pkg)) }
         SettingRow("Display color", tag = { LiveTag() })
         Segmented(
-            listOf("Original" to 0, "Vivid" to 1, "Saturated" to 2, "P3" to 3, "sRGB" to 4),
-            selected = style, onSelect = { style = it; t.perApp().setDisplayStyle(pkg, it) },
-        )
-    }
-    // The DSPP switches are applied by Yasvara's system_server.
-    if (PlatformSupport.pentasService) Block(padding = 10.dp) {
-        var gameContrast by remember(pkg) { mutableStateOf(t.perApp().dfGameContrast(pkg)) }
-        var sdr2Hdr by remember(pkg) { mutableStateOf(t.perApp().dfSdr2Hdr(pkg)) }
-        SettingRow("DisplayFeature (DSPP)", tag = { LiveTag() })
-        if (game) {
-            SwitchRow(
-                "GameContrast",
-                gameContrast,
-                { gameContrast = it; t.perApp().setDfGameContrast(pkg, it) },
-            )
-        }
-        SwitchRow(
-            "SDR → HDR",
-            sdr2Hdr,
-            { sdr2Hdr = it; t.perApp().setDfSdr2Hdr(pkg, it) },
-        )
-        Text(
-            "Hardware DSPP pipeline with zero GPU overhead (independent of Vulkan Kelir shaders).",
-            style = label(11.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            perApp.displayStyles,
+            selected = style, onSelect = { style = it; perApp.setDisplayStyle(pkg, it) },
         )
     }
     if (!game) return
-    if (framefx) {
-        LepasEditor(pkg)
-        LuwesEditor(pkg)
-        TranslateEditor(pkg)
-    }
-    Section("Advanced")
-    Block(padding = 10.dp) {
-        val angle = t.angle()
-        if (angle.available) {
+    val angle = t.angle()
+    if (angle.available) {
+        Block(padding = 10.dp) {
             var api by remember(pkg) { mutableStateOf(angle.get(pkg)) }
             SettingRow("GLES driver", tag = { RestartTag() })
             Segmented(
                 listOf("Default" to AngleDriver.DEFAULT, "ANGLE" to AngleDriver.ANGLE, "Native" to AngleDriver.NATIVE),
                 selected = api, onSelect = { api = it; angle.set(pkg, it) },
             )
-        }
-        var gpuComp by remember(pkg) { mutableStateOf(t.perApp().gpuComposition(pkg)) }
-        SwitchRow("GPU composition", gpuComp, { gpuComp = it; t.perApp().setGpuComposition(pkg, it) }, tag = { LiveTag() })
-    }
-}
-
-/** Alih: the game's text in another language, in the game's own draws. Needs Vulkan, so ANGLE for GLES. */
-@Composable
-private fun TranslateEditor(pkg: String) {
-    val t = rememberTuning()
-    val resolver = LocalContext.current.contentResolver
-    val luwes = t.luwes()
-    val angle = t.angle()
-    var on by remember(pkg) { mutableStateOf(luwes.lapis(pkg).textTap) }
-    var target by remember { mutableStateOf(Settings.Global.getString(resolver, ALIH_TARGET).orEmpty()) }
-    Block(padding = 10.dp) {
-        SwitchRow("Translate text", on, { want ->
-            if (luwes.setTextTap(pkg, want)) {
-                on = want
-                if (want && angle.available && angle.get(pkg) == AngleDriver.DEFAULT) {
-                    angle.set(pkg, AngleDriver.ANGLE)
-                }
-            }
-        }, tag = { RestartTag() })
-        if (on) {
-            Segmented(
-                listOf("System" to "", "Indonesian" to "id", "English" to "en", "Japanese" to "ja"),
-                selected = target,
-                onSelect = { target = it; Settings.Global.putString(resolver, ALIH_TARGET, it) },
-            )
-            Text("Replaces text in the game. On-screen text goes to Google Translate. Off for online competitive games.",
-                style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -282,107 +185,6 @@ private fun ScaleFigure(scale: Float, screen: Pair<Int, Int>) {
     }
 }
 
-// ── clocks ────────────────────────────────────────────────────────────────
-
-/** Per-game clocks: own limits or the global baseline. */
-@Composable
-fun GameClocks(pkg: String) {
-    val perf = rememberTuning().perf()
-    var scope by remember(pkg) { mutableIntStateOf(perf.clockScope(pkg)) }
-    var profile by remember(pkg) { mutableStateOf(perf.loadProfile(pkg) ?: PerfTuner.PerfProfile()) }
-    val (perfHelpActive, onPerfHelp) = rememberPreviewHelp(
-        TunerPreviewSpec.Perf(globalScope = scope == PerfTuner.ClockScope.GLOBAL),
-    )
-    Block(padding = 10.dp) {
-        SettingRow("Clock scope", tag = { LiveTag() }, helpActive = perfHelpActive, onHelp = onPerfHelp)
-        Segmented(
-            listOf("This game" to PerfTuner.ClockScope.PER_APP, "Global" to PerfTuner.ClockScope.GLOBAL),
-            selected = scope, onSelect = { scope = it; perf.setClockScope(pkg, it) },
-        )
-    }
-    val global = scope == PerfTuner.ClockScope.GLOBAL
-    ClockEditor(
-        perf, if (global) perf.loadGlobalProfile() else profile, editable = !global,
-        onCommit = { profile = it; perf.saveProfileFor(pkg, it) },
-    )
-}
-
-/** Min/max clock per CPU cluster and GPU, snapped to the kernel tables. */
-@Composable
-fun ClockEditor(perf: PerfTuner, profile: PerfTuner.PerfProfile, editable: Boolean = true, onCommit: (PerfTuner.PerfProfile) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val haptics = LocalPentasHaptics.current
-    var live by remember { mutableStateOf(emptyMap<Int, Long>()) }
-    var gpuCap by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val (cpuLive, gpuLive) = withContext(Dispatchers.IO) {
-                perf.cpuClusters.associate { it.policyIndex to perf.cpuLiveMaxKhz(it) } to perf.gpuLiveMaxHz()
-            }
-            live = cpuLive
-            gpuCap = gpuLive
-            delay(1500)
-        }
-    }
-    Block(padding = 10.dp) {
-        perf.cpuClusters.filter { it.availableKhz.size > 1 }.forEach { c ->
-            val t = profile.clusters[c.policyIndex] ?: PerfTuner.ClusterTuning()
-            ClockRange(
-                c.name, c.availableKhz, t.minKhz ?: c.hwMinKhz, t.maxKhz ?: c.hwMaxKhz, live[c.policyIndex] ?: 0L,
-                editable, format = { "%.2f".format(it / 1e6) }, unit = "GHz",
-            ) { lo, hi ->
-                val tuned = t.copy(minKhz = lo.takeIf { it != c.hwMinKhz }, maxKhz = hi.takeIf { it != c.hwMaxKhz })
-                onCommit(profile.copy(clusters = profile.clusters + (c.policyIndex to tuned)))
-            }
-        }
-    }
-    val gpu = perf.gpuInfo
-    if (gpu.availableHz.size > 1) Block(padding = 10.dp) {
-        ClockRange(
-            "GPU", gpu.availableHz, profile.gpuMinHz ?: gpu.hwMinHz, profile.gpuMaxHz ?: gpu.hwMaxHz, gpuCap,
-            editable, format = { "${it / 1_000_000}" }, unit = "MHz",
-        ) { lo, hi ->
-            onCommit(profile.copy(gpuMinHz = lo.takeIf { it != gpu.hwMinHz }, gpuMaxHz = hi.takeIf { it != gpu.hwMaxHz }))
-        }
-    }
-    if (editable && !profile.isDefault) Text(
-        "Reset to stock",
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-            haptics.play(HapticToken.WarningAlert)
-            onCommit(PerfTuner.PerfProfile())
-        }.padding(8.dp),
-        style = label(12.sp, 600), color = cs.error,
-    )
-}
-
-/** One clock domain: floor and ceiling over [table]; a tag shows a lower live ceiling. */
-@Composable
-private fun ClockRange(
-    name: String,
-    table: List<Long>,
-    min: Long,
-    max: Long,
-    liveCap: Long,
-    editable: Boolean,
-    format: (Long) -> String,
-    unit: String,
-    onCommit: (Long, Long) -> Unit,
-) {
-    var lo by remember(name, min) { mutableIntStateOf(table.indexOfNearest(min)) }
-    var hi by remember(name, max) { mutableIntStateOf(table.indexOfNearest(max)) }
-    val ceiling = liveCap.takeIf { it in 1 until table[hi] }
-    SettingRow(name, value = "${format(table[lo])} – ${format(table[hi])} $unit",
-        tag = ceiling?.let { { Tag(format(it), warn = true) } })
-    RangeSlider(
-        lo, hi, table.size,
-        onChange = { a, b -> if (editable) { lo = a; hi = b } },
-        onCommit = { a, b -> if (editable) onCommit(table[a], table[b]) },
-        marker = ceiling?.let { table.indexOfNearest(it) },
-    )
-}
-
-private fun List<Long>.indexOfNearest(v: Long): Int = indices.minByOrNull { abs(this[it] - v) } ?: 0
-
 // ── touch ─────────────────────────────────────────────────────────────────
 
 @Composable
@@ -396,11 +198,9 @@ fun TouchEditor(
     val cs = MaterialTheme.colorScheme
     val haptics = LocalPentasHaptics.current
     var scanRate by remember(pkg) { mutableIntStateOf(touch.scanRateHz(pkg)) }
-    val transport = touch.activeTransport.value
     if (pad) Block(padding = 6.dp) {
         TouchPad(
             targetHz = scanRate,
-            transport = transport,
             onPadTouching = onPadTouching,
         )
     }
@@ -412,7 +212,7 @@ fun TouchEditor(
                 .background(cs.primaryContainer.copy(alpha = 0.22f))
                 .clickable {
                     haptics.play(HapticToken.ChipSelect)
-                    TouchDebuggerActivity.start(ctx, pkg)
+                    TouchDebuggerActivity.start(ctx)
                 }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -433,13 +233,7 @@ fun TouchEditor(
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("Touch Lab 2.0", style = label(13.sp, 700), color = cs.onSurface)
-                    Tag("16K", warn = true)
-                }
+                Text("Touch Lab", style = label(13.sp, 700), color = cs.onSurface)
                 Text(
                     "Jitter, linearity, stall & 18×39 edge coverage",
                     style = label(11.sp),
@@ -454,117 +248,39 @@ fun TouchEditor(
             )
         }
     }
-    if (touch.isAvailable) Block(padding = 10.dp) {
-        var damping by remember(pkg) { mutableIntStateOf(touch.thpDamping(pkg)) }
-        var dspProfile by remember(pkg) { mutableStateOf(touch.thpProfile(pkg)) }
-        var ossSupported by remember { mutableStateOf(true) }
-        LaunchedEffect(touch.isAvailable) {
-            ossSupported = withContext(Dispatchers.IO) { touch.supportsOssThpInterpolation }
-        }
-        LaunchedEffect(scanRate) { touch.refreshReportRate() }
-        val selectedOpt = GameTouchModeManager.ScanRateOption.fromHz(scanRate)
-        SettingRow(
-            "Scan rate",
-            value = "${touch.reportRateHz.intValue} Hz",
-            tag = { LiveTag() },
-        )
+    Block(padding = 10.dp) {
+        SettingRow("Touch sampling rate")
         Segmented(
-            listOf(
-                "60" to 60,
-                "120" to 120,
-                "240 Raw" to 240,
-                "480 2×" to 480,
-            ),
-            selected = scanRate.takeIf { it <= 480 },
+            listOf("System default" to 0, "240 Hz" to 240, "480 Hz" to 480),
+            selected = scanRate,
             onSelect = { scanRate = it; touch.setScanRateHz(pkg, it) },
         )
-        SettingRow(
-            "OSS THP interpolation",
-            value = if (scanRate in 720..1920) selectedOpt.fullLabel else null,
-            tag = { Tag("OSS", warn = false) },
-        )
-        Segmented(
-            listOf(
-                "720 3×" to 720,
-                "960 4×" to 960,
-                "1000" to 1000,
-                "1920 8×" to 1920,
-            ),
-            selected = scanRate.takeIf { it in 720..1920 },
-            onSelect = { scanRate = it; touch.setScanRateHz(pkg, it) },
-        )
-        SettingRow(
-            "Ultra THP · 16K",
-            value = if (scanRate >= 3840) selectedOpt.fullLabel else null,
-            tag = {
-                Tag(
-                    if (transport == GameTouchModeManager.TRANSPORT_SHM) "SHM" else "Exp",
-                    warn = true,
-                )
-            },
-        )
-        Segmented(
-            listOf(
-                "4K 16×" to 3840,
-                "8K 32×" to 7680,
-                "16K 64×" to 15360,
-            ),
-            selected = scanRate.takeIf { it >= 3840 },
-            onSelect = { scanRate = it; touch.setScanRateHz(pkg, it) },
-        )
-        SettingRow("DSP profile", tag = { LiveTag() })
-        Segmented(
-            GameTouchModeManager.ThpDspProfile.entries.map { it.label to it },
-            selected = dspProfile,
-            onSelect = { dspProfile = it; touch.setThpProfile(pkg, it) },
-        )
-        if (scanRate >= 480) {
-            SettingRow("Anti-overshoot damping", value = "$damping%")
-            Slider(
-                damping.toFloat(),
-                { damping = it.roundToInt() },
-                range = 0f..100f,
-                steps = 19,
-                onCommit = {
-                    val v = it.roundToInt()
-                    damping = v
-                    touch.setThpDamping(pkg, v)
-                },
-            )
-        }
-        if (touch.ossThpFallbackActive.value || (!ossSupported && scanRate > 480)) {
-            Text(
-                "Stock HAL active — falling back to 480 Hz boost",
-                style = label(11.sp),
-                color = cs.onSurfaceVariant,
-            )
-        }
     }
-    if (touch.isAvailable) Block(padding = 10.dp) {
+    Block(padding = 10.dp) {
         var stable by remember(pkg) { mutableStateOf(touch.stable(pkg)) }
         SettingRow("Touch response")
         Segmented(listOf("Fast" to false, "Stable" to true), stable, { stable = it; touch.setStable(pkg, it) })
     }
-    if (touch.isAvailable) Block(padding = 10.dp) {
-        val levels = listOf("Off" to GameTouchModeManager.EDGE_OFF, "Low" to GameTouchModeManager.EDGE_LOW,
-            "Mid" to GameTouchModeManager.EDGE_MEDIUM, "High" to GameTouchModeManager.EDGE_HIGH)
+    Block(padding = 10.dp) {
+        val levels = listOf("Off" to 0, "Low" to 1,
+            "Mid" to 2, "High" to 3)
         var edge by remember(pkg) { mutableIntStateOf(touch.edgeFilter(pkg)) }
-        val (edgeHelpActive, onEdgeHelp) = rememberPreviewHelp(TunerPreviewSpec.Touch(edgeLevel = edge))
-        SettingRow("Edge rejection", tag = { LiveTag() }, helpActive = edgeHelpActive, onHelp = onEdgeHelp)
+        val (edgeHelpActive, onEdgeHelp) = rememberPreviewHelp(TunerPreviewSpec(edgeLevel = edge))
+        SettingRow("Edge rejection", helpActive = edgeHelpActive, onHelp = onEdgeHelp)
         Segmented(levels, edge, { edge = it; touch.setEdgeFilter(pkg, it) })
     }
-    if (touch.isAvailable) Block(padding = 10.dp) {
+    Block(padding = 10.dp) {
         var expert by remember(pkg) { mutableIntStateOf(touch.expertMode(pkg)) }
         var upThreshold by remember(pkg) { mutableIntStateOf(touch.upThreshold(pkg)) }
         var tolerance by remember(pkg) { mutableIntStateOf(touch.tolerance(pkg)) }
         var aimSens by remember(pkg) { mutableIntStateOf(touch.aimSensitivity(pkg)) }
         var tapStab by remember(pkg) { mutableIntStateOf(touch.tapStability(pkg)) }
-        SettingRow("Expert mode", tag = { LiveTag() })
+        SettingRow("Expert mode")
         Segmented(
             listOf(
-                "Classic" to GameTouchModeManager.EXPERT_CLASSIC,
-                "Pro" to GameTouchModeManager.EXPERT_PRO,
-                "Extreme" to GameTouchModeManager.EXPERT_EXTREME,
+                "Classic" to 1,
+                "Pro" to 2,
+                "Extreme" to 3,
             ),
             selected = expert,
             onSelect = { expert = it; touch.setExpertMode(pkg, it) },
@@ -581,14 +297,14 @@ fun TouchEditor(
         TouchTuneSlider("Tap stability", tapStab, { tapStab = it }) {
             touch.setTapStability(pkg, it)
         }
-        val isCustom = expert != GameTouchModeManager.EXPERT_CLASSIC ||
+        val isCustom = expert != 1 ||
             upThreshold != 2 || tolerance != 2 || aimSens != 2 || tapStab != 2
         if (isCustom) Text(
             "Reset touch tuning",
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
                 haptics.play(HapticToken.WarningAlert)
                 touch.resetFineTuning(pkg)
-                expert = GameTouchModeManager.EXPERT_CLASSIC
+                expert = 1
                 upThreshold = 2; tolerance = 2; aimSens = 2; tapStab = 2
             }.padding(8.dp),
             style = label(12.sp, 600),
@@ -614,16 +330,10 @@ private fun TouchTuneSlider(
     )
 }
 
-/**
- * Hardware touch-rate instrument pad backed by a native [TouchPadSurfaceView].
- * Captures raw unbatched [MotionEvent] history at nanosecond precision up to 16K Hz with
- * zero per-sample Compose recompositions and double-locked scroll suppression
- * (`requestDisallowInterceptTouchEvent` + [onPadTouching] disabling parent `verticalScroll`).
- */
+/** Measure MotionEvent delivery while the user draws on the pad. */
 @Composable
 private fun TouchPad(
     targetHz: Int,
-    transport: String,
     onPadTouching: (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -637,10 +347,7 @@ private fun TouchPad(
     var fingerCount by remember { mutableIntStateOf(0) }
     var hasTelemetry by remember { mutableStateOf(false) }
 
-    val targetLabel = remember(targetHz) {
-        GameTouchModeManager.ScanRateOption.fromHz(targetHz).shortLabel
-    }
-    val isShm = transport == GameTouchModeManager.TRANSPORT_SHM
+    val targetLabel = if (targetHz == 0) "System default" else "Target $targetHz Hz"
     val accentArgb = cs.primary.toArgb()
     val gridArgb = cs.outlineVariant.copy(alpha = 0.24f).toArgb()
     val progress = if (targetHz > 0) (hz.toFloat() / targetHz.toFloat()).coerceIn(0f, 1f) else 0f
@@ -703,10 +410,10 @@ private fun TouchPad(
                     Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(if (isShm) Color(0xFF34D399) else cs.primary),
+                        .background(cs.primary),
                 )
                 Text(
-                    "$transport · $targetLabel",
+                    targetLabel,
                     style = num(10.sp, 650),
                     color = cs.onSurface,
                 )
@@ -908,12 +615,6 @@ private class TouchPadSurfaceView(context: Context) : View(context) {
 
                     val curHz = meter.instantHz
                     val tier = when {
-                        curHz >= 12000 -> 9
-                        curHz >= 6500 -> 8
-                        curHz >= 3400 -> 7
-                        curHz >= 1800 -> 6
-                        curHz >= 900 -> 5
-                        curHz >= 700 -> 4
                         curHz >= 460 -> 3
                         curHz >= 230 -> 2
                         curHz >= 115 -> 1
@@ -1070,67 +771,10 @@ private class TouchPadSurfaceView(context: Context) : View(context) {
 
 // ── sound ─────────────────────────────────────────────────────────────────
 
-/** Hentak: the game's shots, hits and blasts felt on the motor, read from the game's own audio. */
-@Composable
-private fun HentakEditor(pkg: String) {
-    val store = rememberTuning().perApp()
-    val haptics = LocalPentasHaptics.current
-    var mode by remember(pkg) { mutableIntStateOf(store.hentakMode(pkg)) }
-    var sens by remember(pkg) { mutableFloatStateOf(store.hentakSensitivity(pkg)) }
-    var source by remember(pkg) { mutableIntStateOf(store.hentakSource(pkg)) }
-    val (hentakHelpActive, onHentakHelp) = rememberPreviewHelp(
-        TunerPreviewSpec.Hentak(source = source, strong = mode == PerAppSettingStore.HENTAK_STRONG),
-    )
-    Block(padding = 10.dp) {
-        SettingRow("4D haptics", tag = { LiveTag() }, helpActive = hentakHelpActive, onHelp = onHentakHelp)
-        Segmented(
-            listOf("Off" to PerAppSettingStore.HENTAK_OFF, "On" to PerAppSettingStore.HENTAK_ON,
-                "Strong" to PerAppSettingStore.HENTAK_STRONG),
-            selected = mode,
-            onSelect = {
-                mode = it
-                store.setHentakMode(pkg, it)
-                when (it) {
-                    PerAppSettingStore.HENTAK_STRONG -> haptics.play(HapticToken.SuccessCelebration)
-                    PerAppSettingStore.HENTAK_ON -> haptics.play(HapticToken.SwitchOn)
-                }
-            },
-        )
-        if (mode == PerAppSettingStore.HENTAK_OFF) return@Block
-        SettingRow("Source", tag = {
-            when (source) {
-                PerAppSettingStore.SOURCE_AUDIO -> SafeTag()
-                PerAppSettingStore.SOURCE_EVENTS -> CautionTag()
-                else -> RiskTag()
-            }
-            RestartTag()
-        })
-        Segmented(
-            listOf("Audio" to PerAppSettingStore.SOURCE_AUDIO, "Game events" to PerAppSettingStore.SOURCE_EVENTS,
-                "Code patch" to PerAppSettingStore.SOURCE_PATCH),
-            selected = source, onSelect = { source = it; store.setHentakSource(pkg, it) },
-        )
-        SettingRow("Sensitivity", value = "%.1f×".format(sens))
-        Slider(
-            sens,
-            { sens = it },
-            range = 0.5f..1.5f,
-            steps = 9,
-            onCommit = {
-                store.setHentakSensitivity(pkg, it)
-                haptics.play(
-                    if (mode == PerAppSettingStore.HENTAK_STRONG) HapticToken.SuccessCelebration else HapticToken.SwitchOn
-                )
-            },
-        )
-    }
-}
-
 @Composable
 fun SoundEditor(pkg: String?) {
-    if (pkg != null && PlatformSupport.hentak) HentakEditor(pkg)
     val dolby = rememberTuning().dolby()
-    LaunchedEffect(Unit) { dolby.refresh() }
+    LaunchedEffect(pkg) { dolby.refresh() }
     val st = dolby.state
     if (st.available) {
         Block(padding = 10.dp) {
@@ -1140,9 +784,10 @@ fun SoundEditor(pkg: String?) {
                     "Music" to DolbyBridge.PROFILE_MUSIC, "Custom" to DolbyBridge.PROFILE_CUSTOM),
                 selected = st.profile, onSelect = dolby::setProfile,
             )
-            Text("For the device that is playing now. A game's own profile below goes over it.",
+            Text("Applies to the current audio output.",
                 style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    } else {
+        Text("Dolby Atmos is unavailable on this device.", style = label(12.sp))
     }
-    if (pkg != null && PlatformSupport.nada) NadaEditor(pkg)
 }

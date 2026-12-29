@@ -4,33 +4,20 @@
  */
 package org.yasvara.pentas.overlay.ui
 
-import android.content.Intent
-import android.os.UserHandle
-import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -63,9 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -79,10 +64,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -91,23 +74,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.yasvara.pentas.R
-import org.yasvara.pentas.app.GameActivity
-import org.yasvara.pentas.data.PerAppSettingStore
-import org.yasvara.pentas.framefx.FramefxBroker
-import org.yasvara.pentas.lepas.LepasSettings
+import org.yasvara.pentas.data.GameModes
+import org.yasvara.pentas.overlay.theme.openGameSettings
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.Page
 import org.yasvara.pentas.overlay.tiles.TileAction
 import org.yasvara.pentas.overlay.tiles.tilePainter
 import org.yasvara.pentas.session.SidebarMode
-import org.yasvara.pentas.thermal.KernelNodeIO
-import org.yasvara.pentas.thermal.ThermalNodes
-import org.yasvara.pentas.thermal.ThermalProfiles
+import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
@@ -119,10 +96,8 @@ import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.kit.num
 import org.yasvara.pentas.ui.kit.rememberLinearReorderState
 import org.yasvara.pentas.ui.kit.segmentShape
-import org.yasvara.pentas.ui.tuning.rememberTuning
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import org.yasvara.pentas.device.DeviceSupport
 
 /** GPU-only tactile press-scale feedback without changing layout bounds or triggering relayout. */
 @Composable
@@ -145,21 +120,24 @@ internal fun Modifier.pressScale(
 
 @Composable
 fun Home(mode: Int) {
-    val o = LocalOverlay.current
-    val listOpen by o.state.profileList
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(Kit.Gap)) {
-            Header()
-            if (mode == SidebarMode.MODE_GAME) Monitor(Modifier.weight(1f)) { Controls() } else VideoControls()
-        }
-        if (listOpen) ProfileList()
+    Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(Kit.Gap)) {
+        Header()
+        if (mode == SidebarMode.MODE_GAME) Monitor(Modifier.weight(1f)) { Controls() } else VideoControls()
     }
+}
+
+private val modeOptions = GameModes.ALL.map { GameModes.nameOf(it) to it }
+
+@Composable
+internal fun GameModeSelector() {
+    val overlay = LocalOverlay.current
+    Segmented(modeOptions, selected = overlay.state.gameMode.intValue, onSelect = overlay::selectGameMode)
 }
 
 /** Everything under the live tiles. */
 @Composable
 private fun ColumnScope.Controls() {
-    ThermalSwitcher()
+    GameModeSelector()
     MediaCard()
     BrightnessRow()
     Toggles()
@@ -167,15 +145,13 @@ private fun ColumnScope.Controls() {
     Tools()
 }
 
-/** A video app has its own transport: what the panel adds is what its video goes through. */
 @Composable
 private fun ColumnScope.VideoControls() {
-    ThermalSwitcher()
+    MediaCard()
     BrightnessRow()
     Toggles()
-    VideoCard()
     Spacer(Modifier.weight(1f))
-    Tools { it.id != "kelir" && it.id != "hide_hud" }
+    Tools { it.id != "lock_gesture" && it.id != "stats_record" }
 }
 
 @Composable
@@ -188,8 +164,6 @@ fun rememberClock(): String {
     }
     return remember(now, fmt) { fmt.format(now) }
 }
-
-private data class BypassLive(val state: Int = ThermalNodes.BYPASS_ST_IDLE, val drainMa: Int = 0)
 
 private data class HeaderBatterySlice(
     val capacity: Int,
@@ -233,15 +207,11 @@ private fun HeaderClock() {
     )
 }
 
-/** Battery chip: tap toggles bypass charging where the kernel has it, long-press opens Battery. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HeaderBatteryPill(modifier: Modifier = Modifier) {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
-    val ctx = LocalContext.current
     val haptics = LocalPentasHaptics.current
-    val scope = rememberCoroutineScope()
     val snapshotState = o.bus.snapshot.collectAsState()
     val slice by remember {
         derivedStateOf {
@@ -256,66 +226,7 @@ private fun HeaderBatteryPill(modifier: Modifier = Modifier) {
             )
         }
     }
-    val cr = ctx.contentResolver
-    var canBypass by remember { mutableStateOf(false) }
-    var bypassMode by remember { mutableIntStateOf(ThermalNodes.BYPASS_MODE_OFF) }
-    var bypassLive by remember { mutableStateOf(BypassLive()) }
-    var warnedDeficit by remember { mutableStateOf(false) }
-
-    val panelOpen by o.widgets.panelOpen
-    LaunchedEffect(panelOpen) {
-        if (!panelOpen) return@LaunchedEffect
-        canBypass = withContext(Dispatchers.IO) { DeviceSupport.bypassCharging }
-        if (!canBypass) return@LaunchedEffect
-        while (true) {
-            val (mode, live) = withContext(Dispatchers.IO) {
-                val m = Settings.System.getIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, 0, UserHandle.USER_CURRENT)
-                val parts = KernelNodeIO.read(ThermalNodes.BYPASS_STATE)?.trim()?.split(' ')?.mapNotNull { it.toIntOrNull() }.orEmpty()
-                m to BypassLive(parts.getOrElse(0) { ThermalNodes.BYPASS_ST_IDLE }, parts.getOrElse(1) { 0 })
-            }
-            bypassMode = mode
-            bypassLive = live
-            val isDeficit = mode != ThermalNodes.BYPASS_MODE_OFF &&
-                (live.state == ThermalNodes.BYPASS_ST_ASSIST || live.state == ThermalNodes.BYPASS_ST_DEFICIT)
-            if (isDeficit && !warnedDeficit) {
-                warnedDeficit = true
-                haptics.play(HapticToken.WarningAlert)
-            } else if (!isDeficit) {
-                warnedDeficit = false
-            }
-            delay(1500)
-        }
-    }
-
-    val bypassEnabled = bypassMode != ThermalNodes.BYPASS_MODE_OFF
-    val bypassEngaged = bypassEnabled && when (bypassLive.state) {
-        ThermalNodes.BYPASS_ST_ACTIVE,
-        ThermalNodes.BYPASS_ST_DEFICIT,
-        ThermalNodes.BYPASS_ST_ASSIST,
-        ThermalNodes.BYPASS_ST_CP_BYPASS,
-        ThermalNodes.BYPASS_ST_FULL -> true
-        else -> false
-    }
-
-    val chipBg by animateColorAsState(
-        when {
-            bypassEngaged -> cs.primaryContainer
-            bypassEnabled -> cs.secondaryContainer
-            else -> cs.surfaceContainerHigh
-        },
-        label = "battBg",
-    )
-    val chipFg = when {
-        bypassEngaged -> cs.onPrimaryContainer
-        bypassEnabled -> cs.onSecondaryContainer
-        else -> cs.onSurface
-    }
-    val subFg = when {
-        slice.hot -> cs.error
-        bypassEngaged -> cs.onPrimaryContainer
-        bypassEnabled -> cs.onSecondaryContainer
-        else -> cs.onSurfaceVariant
-    }
+    val subFg = if (slice.hot) cs.error else cs.onSurfaceVariant
 
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -323,43 +234,22 @@ private fun HeaderBatteryPill(modifier: Modifier = Modifier) {
             .height(24.dp)
             .pressScale(interaction, 0.96f)
             .clip(CircleShape)
-            .background(chipBg)
-            .then(if (bypassEnabled && !bypassEngaged) Modifier.border(1.dp, cs.primary.copy(alpha = 0.45f), CircleShape) else Modifier)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onLongClick = {
-                    haptics.play(HapticToken.ThumbGrab)
-                    o.state.open(Page.BATTERY)
-                },
-                onClick = {
-                    if (!canBypass) {
-                        haptics.play(HapticToken.TapLight)
-                        o.state.open(Page.BATTERY)
-                    } else {
-                        val nextEnable = !bypassEnabled
-                        val nextMode = if (bypassEnabled) ThermalNodes.BYPASS_MODE_OFF else ThermalNodes.BYPASS_MODE_FORCE
-                        bypassMode = nextMode
-                        haptics.play(if (nextEnable) HapticToken.SwitchOn else HapticToken.SwitchOff)
-                        scope.launch(Dispatchers.IO) {
-                            Settings.System.putIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, nextMode, UserHandle.USER_CURRENT)
-                        }
-                    }
-                },
-            ).padding(horizontal = 7.dp),
+            .background(cs.surfaceContainerHigh)
+            .clickable(interactionSource = interaction, indication = LocalIndication.current) {
+                haptics.play(HapticToken.TapLight)
+                o.state.open(Page.BATTERY)
+            }.padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         BatteryGlyph(
             level = slice.capacity,
             charging = slice.charging,
-            bypass = bypassEnabled,
-            bypassState = bypassLive.state,
         )
         Text(
             "${slice.capacity}%",
             style = num(11.sp, 600).copy(fontFeatureSettings = "tnum"),
-            color = chipFg,
+            color = cs.onSurface,
             maxLines = 1,
         )
         val displayW = slice.powerTenths / 10f
@@ -370,7 +260,7 @@ private fun HeaderBatteryPill(modifier: Modifier = Modifier) {
         }
         Text(
             "%s%.1fW · %d°".format(prefix, displayW, slice.tempInt),
-            style = label(10.sp, if (bypassEnabled) 600 else 500).copy(fontFeatureSettings = "tnum"),
+            style = label(10.sp, 500).copy(fontFeatureSettings = "tnum"),
             color = subFg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -378,72 +268,19 @@ private fun HeaderBatteryPill(modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Compact unified battery + bolt glyph (17.5 x 10 dp) whose fill and motion reflect
- * charge level and kernel bypass state with zero per-frame allocations.
- */
 @Composable
 private fun BatteryGlyph(
     level: Int,
     charging: Boolean,
-    bypass: Boolean = false,
-    bypassState: Int = ThermalNodes.BYPASS_ST_IDLE,
 ) {
     val cs = MaterialTheme.colorScheme
-    val state = if (bypass) bypassState else ThermalNodes.BYPASS_ST_IDLE
-    val isAssist = bypass && (state == ThermalNodes.BYPASS_ST_ASSIST || state == ThermalNodes.BYPASS_ST_DEFICIT)
-    val isCp = bypass && state == ThermalNodes.BYPASS_ST_CP_BYPASS
-    val isActive = bypass && state == ThermalNodes.BYPASS_ST_ACTIVE
-    val isFull = bypass && state == ThermalNodes.BYPASS_ST_FULL
-    val isEngaged = isActive || isCp || isFull || isAssist
-    val showBolt = isEngaged
-    val animates = isActive || isCp || isAssist
-
     val fill = when {
-        isAssist -> cs.error
-        isEngaged -> cs.primary
-        bypass -> cs.secondary
         charging -> cs.primary
         level <= 15 -> cs.error
         else -> cs.onSurface
     }
     val outlineColor = cs.outline
     val trackColor = cs.surfaceContainerHigh
-
-    // Only attach an InfiniteTransition when the kernel state needs motion; idle/off/full freeze at 0% CPU.
-    val pulseState = if (animates) {
-        val transition = rememberInfiniteTransition(label = "battGlyph")
-        if (isCp) {
-            // Faster two-beat pulse (~700 ms cycle) distinct from buck at compact size.
-            transition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 0.25f,
-                animationSpec = infiniteRepeatable(
-                    animation = keyframes {
-                        durationMillis = 700
-                        0.25f at 0
-                        1.0f at 130
-                        0.32f at 260
-                        1.0f at 390
-                        0.25f at 700
-                    },
-                    repeatMode = RepeatMode.Restart,
-                ),
-                label = "cpTwoBeat",
-            )
-        } else {
-            // Slow buck breath (~1400 ms half-cycle) for ACTIVE and ASSIST.
-            transition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1400, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "buckBreath",
-            )
-        }
-    } else null
 
     val clampedFrac = level.coerceIn(0, 100) / 100f
 
@@ -460,7 +297,6 @@ private fun BatteryGlyph(
                 val innerCr = CornerRadius(2.dp.toPx())
                 val nubW = 1.5.dp.toPx()
                 val nubH = 4.dp.toPx()
-                val assistDropPx = 3.dp.toPx()
 
                 val innerClip = Path().apply {
                     addRoundRect(
@@ -485,27 +321,7 @@ private fun BatteryGlyph(
                     close()
                 }
 
-                // Pre-cached double-wavelength vertical wave strip for zero-allocation draw translation.
-                val wl = innerH
-                val amp = 1.1.dp.toPx()
-                val waveStrip = Path().apply {
-                    moveTo(-innerW, -wl)
-                    lineTo(0f, -wl)
-                    var y = -wl
-                    var flip = 1f
-                    while (y < innerH + wl) {
-                        val half = wl * 0.5f
-                        quadraticTo(amp * flip, y + half * 0.5f, 0f, y + half)
-                        y += half
-                        flip = -flip
-                    }
-                    lineTo(-innerW, innerH + wl)
-                    close()
-                }
-
                 onDrawBehind {
-                    val phase = pulseState?.value ?: 1f
-
                     // 1. Battery shell & positive terminal nub
                     drawRoundRect(
                         color = outlineColor,
@@ -524,40 +340,11 @@ private fun BatteryGlyph(
                         cornerRadius = innerCr,
                     )
 
-                    // 2. Capacity fill (eases down a few pixels and back in ASSIST; wave edge when engaged)
-                    val baseFillW = innerW * clampedFrac
-                    val effectiveFillW = if (isAssist) {
-                        (baseFillW - assistDropPx * phase).coerceAtLeast(1.5f)
-                    } else {
-                        baseFillW
+                    clipPath(innerClip) {
+                        drawRect(color = fill, topLeft = Offset(pad, pad), size = Size(innerW * clampedFrac, innerH))
                     }
-
-                    if (effectiveFillW > 0f) {
-                        clipPath(innerClip) {
-                            if (animates && effectiveFillW < innerW - amp) {
-                                translate(left = pad + effectiveFillW, top = (phase - 0.5f) * wl) {
-                                    drawPath(path = waveStrip, color = fill)
-                                }
-                            } else {
-                                drawRect(
-                                    color = fill,
-                                    topLeft = Offset(pad, pad),
-                                    size = Size(effectiveFillW, innerH),
-                                )
-                            }
-                        }
-                    }
-
-                    // 3. Unified central bolt (cutout track halo + animated bolt core)
-                    if (showBolt) {
-                        val boltAlpha = when {
-                            isFull -> 1f
-                            isCp -> phase
-                            else -> 0.38f + 0.62f * phase
-                        }
-                        // Dark cutout backing so the bolt stays readable over any capacity fill level
-                        drawPath(path = boltPath, color = trackColor)
-                        drawPath(path = boltPath, color = fill, alpha = boltAlpha)
+                    if (charging) {
+                        drawPath(path = boltPath, color = if (level >= 50) cs.onPrimary else cs.primary)
                     }
                 }
             },
@@ -916,62 +703,13 @@ private fun RowScope.ToolTile(
     }
 }
 
-/** Horizontal fling distance (px) that counts as a swipe on the profile switcher. */
-internal const val SWIPE_PX = 48f
-
-internal fun swiped(dx: Float) = abs(dx) >= SWIPE_PX
-
-/**
- * The game's own settings, badged when a feature on for it reaches into it: amber for its memory
- * (Lepas, Hentak's game events), red for its code (Hentak's code patch).
- */
 @Composable
 private fun GameSettingsButton() {
     val o = LocalOverlay.current
-    val ctx = LocalContext.current
-    val store = rememberTuning().perApp()
-    val page by o.state.page
-    val pkg = o.pkg
-    var tier by remember(pkg) { mutableIntStateOf(0) }
-    LaunchedEffect(pkg, page) {
-        tier = if (pkg == null) 0 else withContext(Dispatchers.IO) {
-            val hentak = if (store.hentakMode(pkg) == PerAppSettingStore.HENTAK_OFF) PerAppSettingStore.SOURCE_AUDIO
-                else store.hentakSource(pkg)
-            val lepas = LepasSettings.decode(FramefxBroker.getSection(pkg, LepasSettings.SECTION_ID)).targetFps > 0
-            when {
-                hentak == PerAppSettingStore.SOURCE_PATCH -> 3
-                hentak == PerAppSettingStore.SOURCE_EVENTS || lepas -> 2
-                else -> 0
-            }
-        }
-    }
-    val desc = when {
-        tier >= 3 -> "Game settings. Patches the game's code: anti-cheat risk"
-        tier >= 2 -> "Game settings. Changes the game's memory: anti-cheat caution"
-        else -> "Game settings"
-    }
-    Box(Modifier.size(32.dp)) {
-        RoundButton(R.drawable.sym_settings, desc, {
-            ctx.startActivity(
-                Intent(ctx, GameActivity::class.java)
-                    .putExtra(GameActivity.EXTRA_PACKAGE, pkg)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        })
-        if (tier >= 2) {
-            val cs = MaterialTheme.colorScheme
-            // Amber reads as caution in every palette; the theme's tertiary may be any hue.
-            val dark = cs.surface.luminance() < 0.5f
-            val (bg, fg) = when {
-                tier >= 3 -> cs.error to cs.onError
-                dark -> Color(0xFFFFB951) to Color(0xFF261A00)
-                else -> Color(0xFF7C5800) to Color.White
-            }
-            Box(
-                Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp).size(15.dp)
-                    .clip(CircleShape).background(bg).border(1.5.dp, cs.surface, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { Glyph(R.drawable.sym_gpp_maybe, fg, 10.dp) }
-        }
-    }
+    val context = LocalContext.current
+    val quickTheme = o.session.isGame && o.settings.quickThemeSwitcherState.value
+    RoundButton(
+        R.drawable.sym_settings, "App settings", { openGameSettings(o, context) },
+        onLongClick = if (quickTheme) ({ o.state.themePickerOpen.value = !o.state.themePickerOpen.value }) else null,
+    )
 }

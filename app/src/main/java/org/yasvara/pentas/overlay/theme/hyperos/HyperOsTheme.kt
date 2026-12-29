@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,9 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import org.yasvara.pentas.R
-import org.yasvara.pentas.device.PlatformSupport
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.Page
 import org.yasvara.pentas.overlay.TunerTab
@@ -73,12 +70,10 @@ import org.yasvara.pentas.overlay.theme.FloatingAppDockColumn
 import org.yasvara.pentas.overlay.theme.GamebarTheme
 import org.yasvara.pentas.overlay.theme.ThemeQuickSwitcherOverlay
 import org.yasvara.pentas.overlay.theme.ThemeTileIcon
-import org.yasvara.pentas.overlay.theme.applyTierThermal
-import org.yasvara.pentas.overlay.theme.clearBackgroundMemory
-import org.yasvara.pentas.overlay.theme.currentThermalTier
+import org.yasvara.pentas.overlay.theme.tierModes
+import org.yasvara.pentas.overlay.theme.tierNames
 import org.yasvara.pentas.overlay.theme.formatWatts
 import org.yasvara.pentas.overlay.theme.openGameSettings
-import org.yasvara.pentas.overlay.theme.rememberBypassCharging
 import org.yasvara.pentas.overlay.theme.themeAccent
 import org.yasvara.pentas.overlay.theme.themePanelAlpha
 import org.yasvara.pentas.overlay.theme.unifiedOverlayTiles
@@ -99,8 +94,8 @@ import kotlin.math.sin
  * - Detached floating app dock (`68dp`, `#E6545454`, squircle icons + 2x2 All Apps button) mirrored by edge
  * - `290dp` dark charcoal panel (`#E6252525`, `24dp` radius) with `139dp` stepped cyber-notch top glow
  * - `PerformancePanelViewNew`: circular neon FPS speedometer dial + horizontal laser flare,
- *   50-tick micro-segmented CPU/GPU equalizer bars, and Balanced (`#3482FF`) / Wild Boost (`#99FF0000`) toggle
- * - Hybrid 2-tier grid: 2-column `#14FFFFFF` hero cards (Clear Memory & Performance Settings)
+ *   50-tick micro-segmented CPU/GPU equalizer bars, and three game mode choices
+ * - Hybrid 2-tier grid: 2-column `#14FFFFFF` hero cards (Memory usage & Game mode)
  *   above a 4-column bare duotone icon grid (`#277AF7` active, no circle/box backing)
  * - Detached `32dp` vertical floating Brightness pillar toggled from the Brightness icon
  */
@@ -109,7 +104,7 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
     override val id = "hyperos"
     override val name = "HyperOS Game Turbo"
     override val tag = "1:1 Security V8"
-    override val description = "Detached app dock, cyber-notch glow, neon FPS dial, 50-tick CPU/GPU bars, Wild Boost & bare duotone grid."
+    override val description = "Detached app dock, cyber-notch glow, neon FPS dial, 50-tick CPU/GPU bars, game modes & bare duotone grid."
     override val signatureAccent = Color(0xFF3482FF)
     override val iconRes = R.drawable.ic_brand_hyperos
     override val sortOrder = 1
@@ -126,20 +121,11 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
         val pickerOpen by o.state.themePickerOpen
         val alpha = themePanelAlpha()
 
-        val pkg = o.pkg
-        LaunchedEffect(pkg) { if (pkg != null) o.state.profile.intValue = o.perApp.thermalProfile(pkg) }
-        val wildBoost = currentThermalTier(o.state.profile.intValue) == 2
+        val tier = tierModes.indexOf(o.state.gameMode.intValue)
+        val performanceMode = tier == 2
 
-        var activeTab by remember { mutableIntStateOf(0) } // 0 = Ultimate mode, 1 = Pentas Studio
+        var activeTab by remember { mutableIntStateOf(0) } // 0 = Game tools, 1 = Pentas Studio
         var showBrightnessPillar by remember { mutableStateOf(false) }
-        var ramCleanedMsg by remember { mutableStateOf<String?>(null) }
-
-        LaunchedEffect(ramCleanedMsg) {
-            if (ramCleanedMsg != null) {
-                delay(2400L)
-                ramCleanedMsg = null
-            }
-        }
 
         val balanceBlue = themeAccent(Color(0xFF3482FF))
         val balanceIconBlue = Color(0xFF277AF7)
@@ -221,7 +207,7 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
             ) {
                 // 139dp ambient stepped cyber-notch top glow (`game_toolbox_title_bg*.webp`)
                 HyperOsCyberNotchHeaderBackdrop(
-                    wildBoost = wildBoost,
+                    performanceMode = performanceMode,
                     activeTab = activeTab,
                     balanceColor = balanceBlue,
                     wildColor = wildRed,
@@ -229,14 +215,14 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
                 )
 
                 Column(Modifier.fillMaxSize()) {
-                    // Dual-Tab Header (`Ultimate mode` | `Pentas`)
+                    // Dual-Tab Header (`Game tools` | `Pentas`)
                     val headerH = if (isLand) 34.dp else 42.dp
                     Box(Modifier.fillMaxWidth().height(headerH)) {
                         Row(
                             Modifier.fillMaxSize().padding(top = if (isLand) 4.dp else 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            listOf("Ultimate mode", "Pentas").forEachIndexed { idx, title ->
+                            listOf("Game tools", "Pentas").forEachIndexed { idx, title ->
                                 val selected = activeTab == idx
                                 Box(
                                     Modifier
@@ -288,12 +274,12 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
                         ) {
                             // PerformancePanelViewNew (266dp wide, 10dp radius)
                             HyperOsPerformanceCard(
-                                wildBoost = wildBoost,
+                                tier = tier,
                                 isLand = isLand,
                                 balanceColor = balanceBlue,
-                                onSelectMode = { wild ->
+                                onSelectMode = { idx ->
                                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                    applyTierThermal(o, if (wild) 2 else 1)
+                                    o.selectGameMode(tierModes[idx])
                                 },
                             )
 
@@ -302,26 +288,16 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                HyperOsClearMemoryCard(
-                                    ramCleanedMsg = ramCleanedMsg,
-                                    isLand = isLand,
-                                    balanceBlue = balanceBlue,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                        val freed = clearBackgroundMemory(ctx, o.pkg)
-                                        ramCleanedMsg = if (freed > 0) "Freed +${freed} MB" else "Memory optimized"
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
+                                HyperOsMemoryCard(isLand, Modifier.weight(1f))
                                 HyperOsDualHeroCard(
-                                    title = "Performance",
-                                    subtitle = "Thermal & FPS tuner",
+                                    title = "Game mode",
+                                    subtitle = tierNames[tier],
                                     iconRes = R.drawable.sym_developer_board,
                                     isLand = isLand,
                                     accent = Color.White,
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                        o.state.tuner(TunerTab.PERF)
+                                        o.state.tuner(TunerTab.MODE)
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -329,7 +305,6 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
 
                             // 4-Column Bare Duotone Quick-Toggle Grid (`game_toolbox_function_item_single.xml`)
                             val tiles = unifiedOverlayTiles()
-                            val (_, bypassOn, toggleBypass) = rememberBypassCharging()
                             val quickSlots = buildList<@Composable () -> Unit> {
                                 // Brightness (toggles detached 32dp vertical pillar!)
                                 add {
@@ -357,20 +332,6 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
                                             o.state.open(Page.RECORD)
                                         },
                                         icon = { tint -> Glyph(R.drawable.sym_monitoring, tint, 23.dp) },
-                                    )
-                                }
-                                // Bypass Charging
-                                add {
-                                    HyperOsBareTile(
-                                        label = "Bypass",
-                                        active = bypassOn,
-                                        activeBlue = balanceIconBlue,
-                                        isLand = isLand,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                            toggleBypass()
-                                        },
-                                        icon = { tint -> Glyph(R.drawable.sym_bolt, tint, 23.dp) },
                                     )
                                 }
                                 // All user Pentas toggles & tools
@@ -421,7 +382,7 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
                     } else {
                         // Tab 2: Real Pentas Studio / Engine Controls (never empty!)
                         HyperOsPentasStudioTab(
-                            accent = if (wildBoost) wildRed else balanceBlue,
+                            accent = if (performanceMode) wildRed else balanceBlue,
                             onClose = close,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
@@ -458,13 +419,13 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
 
 @Composable
 private fun HyperOsCyberNotchHeaderBackdrop(
-    wildBoost: Boolean,
+    performanceMode: Boolean,
     activeTab: Int,
     balanceColor: Color,
     wildColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val glowColor by animateColorAsState(if (wildBoost) wildColor else balanceColor, label = "miNotchGlow")
+    val glowColor by animateColorAsState(if (performanceMode) wildColor else balanceColor, label = "miNotchGlow")
     val linePath = remember { Path() }
     Spacer(
         modifier.drawWithCache {
@@ -505,32 +466,26 @@ private fun HyperOsCyberNotchHeaderBackdrop(
 }
 
 @Composable
-private fun HyperOsClearMemoryCard(
-    ramCleanedMsg: String?,
-    isLand: Boolean,
-    balanceBlue: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+private fun HyperOsMemoryCard(isLand: Boolean, modifier: Modifier = Modifier) {
     val snap by LocalOverlay.current.bus.snapshot.collectAsState()
     HyperOsDualHeroCard(
-        title = "Clear memory",
-        subtitle = ramCleanedMsg ?: "Free up RAM · ${snap.ramPct.toInt()}%",
-        iconRes = R.drawable.sym_rocket_launch,
+        title = "Memory",
+        subtitle = if (snap.ramTotalGb > 0f) "%.1f / %.1f GB".format(snap.ramUsedGb, snap.ramTotalGb) else "—",
+        iconRes = R.drawable.sym_memory,
         isLand = isLand,
-        accent = if (ramCleanedMsg != null) balanceBlue else Color.White,
-        onClick = onClick,
+        accent = Color.White,
         modifier = modifier,
     )
 }
 
 @Composable
 private fun HyperOsPerformanceCard(
-    wildBoost: Boolean,
+    tier: Int,
     isLand: Boolean,
     balanceColor: Color,
-    onSelectMode: (Boolean) -> Unit,
+    onSelectMode: (Int) -> Unit,
 ) {
+    val performanceMode = tier == 2
     val o = LocalOverlay.current
     val snap by o.bus.snapshot.collectAsState()
     val fpsHistory by o.fps.realFpsHistory.collectAsState()
@@ -540,8 +495,8 @@ private fun HyperOsPerformanceCard(
     val batteryPct = snap.batteryCapacity
     val charging = snap.batteryCharging
 
-    val cardBrush = remember(wildBoost) {
-        if (wildBoost) {
+    val cardBrush = remember(performanceMode) {
+        if (performanceMode) {
             Brush.verticalGradient(
                 0f to Color(0x1A0C0C0C),
                 0.52f to Color(0x4D8F0000),
@@ -554,8 +509,8 @@ private fun HyperOsPerformanceCard(
             )
         }
     }
-    val dialAccent = if (wildBoost) Color(0xFFFF4500) else Color(0xFF00D8FF)
-    val dialAccent2 = if (wildBoost) Color(0xFFFF1800) else balanceColor
+    val dialAccent = if (performanceMode) Color(0xFFFF4500) else Color(0xFF00D8FF)
+    val dialAccent2 = if (performanceMode) Color(0xFFFF1800) else balanceColor
 
     Column(
         Modifier
@@ -700,7 +655,7 @@ private fun HyperOsPerformanceCard(
             HyperOsUsageColumn(
                 title = "CPU",
                 pct = cpuPct,
-                wildBoost = wildBoost,
+                performanceMode = performanceMode,
                 balanceColor = balanceColor,
                 modifier = Modifier.align(Alignment.BottomStart).width(80.dp),
             )
@@ -708,7 +663,7 @@ private fun HyperOsPerformanceCard(
             HyperOsUsageColumn(
                 title = "GPU",
                 pct = gpuPct,
-                wildBoost = wildBoost,
+                performanceMode = performanceMode,
                 balanceColor = balanceColor,
                 modifier = Modifier.align(Alignment.BottomEnd).width(80.dp),
             )
@@ -716,7 +671,7 @@ private fun HyperOsPerformanceCard(
 
         Spacer(Modifier.height(if (isLand) 7.dp else 9.dp))
 
-        // Layer D: Balanced (`#FF3482FF`) / Wild Boost (`#99FF0000`) Segmented Toggle (`bg_perf_panel_mode_group.xml`)
+        // Game mode
         Row(
             Modifier
                 .fillMaxWidth()
@@ -724,40 +679,22 @@ private fun HyperOsPerformanceCard(
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0x14FFFFFF)),
         ) {
-            val balBg by animateColorAsState(if (!wildBoost) balanceColor else Color.Transparent, label = "miBal")
-            val wildBg by animateColorAsState(if (wildBoost) Color(0x99FF0000) else Color.Transparent, label = "miWild")
-
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(balBg)
-                    .clickable { onSelectMode(false) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "Balanced",
-                    style = label(12.sp, if (!wildBoost) 650 else 500),
-                    color = if (!wildBoost) Color.White else Color(0x99FFFFFF),
-                    maxLines = 1,
-                )
-            }
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(wildBg)
-                    .clickable { onSelectMode(true) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "Wild Boost",
-                    style = label(12.sp, if (wildBoost) 650 else 500),
-                    color = if (wildBoost) Color.White else Color(0x99FFFFFF),
-                    maxLines = 1,
-                )
+            tierNames.forEachIndexed { index, title ->
+                val selected = index == tier
+                val active = if (index == 2) Color(0x99FF0000) else balanceColor
+                val bg by animateColorAsState(if (selected) active else Color.Transparent, label = "miMode")
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))
+                        .background(bg).clickable { onSelectMode(index) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        title,
+                        style = label(11.sp, if (selected) 650 else 500),
+                        color = if (selected) Color.White else Color(0x99FFFFFF),
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -767,13 +704,13 @@ private fun HyperOsPerformanceCard(
 private fun HyperOsUsageColumn(
     title: String,
     pct: Int,
-    wildBoost: Boolean,
+    performanceMode: Boolean,
     balanceColor: Color,
     modifier: Modifier = Modifier,
 ) {
     val activeCount = ((pct.coerceIn(0, 100) / 100f) * 32).roundToInt()
-    val startCol = if (wildBoost) Color(0xFFFF2203) else balanceColor
-    val endCol = if (wildBoost) Color(0xFFFF7A00) else Color(0xFF3CEDFF)
+    val startCol = if (performanceMode) Color(0xFFFF2203) else balanceColor
+    val endCol = if (performanceMode) Color(0xFFFF7A00) else Color(0xFF3CEDFF)
     val tickColors = remember(startCol, endCol) {
         List(32) { i ->
             val t = i / 32f
@@ -818,14 +755,14 @@ private fun HyperOsDualHeroCard(
     iconRes: Int,
     isLand: Boolean,
     accent: Color,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0x14FFFFFF))
-            .clickable(onClick = onClick)
+            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
             .padding(
                 start = 10.dp,
                 end = 6.dp,
@@ -988,7 +925,6 @@ private fun HyperOsAllAppsGlyph(modifier: Modifier = Modifier) {
     )
 }
 
-/** Tab 2 in HyperOS panel: Real Pentas engines, battery/bypass, media, and settings so zero space is empty. */
 @Composable
 private fun HyperOsPentasStudioTab(
     accent: Color,
@@ -998,7 +934,6 @@ private fun HyperOsPentasStudioTab(
     val o = LocalOverlay.current
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val (_, bypassOn, toggleBypass) = rememberBypassCharging()
     val np by o.media.now
 
     Column(
@@ -1010,12 +945,7 @@ private fun HyperOsPentasStudioTab(
         // Live thermal & battery card
         HyperOsPowerThermalCard(
             accent = accent,
-            bypassOn = bypassOn,
             onOpenBattery = { o.state.open(Page.BATTERY) },
-            onToggleBypass = {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                toggleBypass()
-            },
         )
 
         // Media controls if playing
@@ -1047,11 +977,9 @@ private fun HyperOsPentasStudioTab(
         }
 
         // Pentas Engine quick launcher rows
-        listOfNotNull(
-            (Triple("Kelir Color Engine", "Live color grading & visual filters", R.drawable.sym_palette) to { o.state.tuner(TunerTab.KELIR) })
-                .takeIf { PlatformSupport.framefx },
-            Triple("Graphics & FrameFX", "Upscale, Luwes & texture tuning", R.drawable.sym_auto_awesome) to { o.state.tuner(TunerTab.GRAPHICS) },
-            Triple("Touch Response", "Sampling rate & precision tuning", R.drawable.sym_touch_app) to { o.state.tuner(TunerTab.TOUCH) },
+        listOf(
+            Triple("Graphics", "Display settings", R.drawable.sym_auto_awesome) to { o.state.tuner(TunerTab.GRAPHICS) },
+            Triple("Touch", "Touch settings", R.drawable.sym_touch_app) to { o.state.tuner(TunerTab.TOUCH) },
             Triple("Dolby & Audio", "Immersive gaming sound presets", R.drawable.sym_graphic_eq) to { o.state.tuner(TunerTab.SOUND) },
             Triple("Floating Widgets", "On-screen FPS & hardware monitor", R.drawable.sym_widgets) to { o.state.open(Page.WIDGETS) },
             Triple("Game Settings", "Per-app profile & sidebar options", R.drawable.sym_settings) to { openGameSettings(o, ctx) },
@@ -1096,9 +1024,7 @@ private fun HyperOsPentasStudioTab(
 @Composable
 private fun HyperOsPowerThermalCard(
     accent: Color,
-    bypassOn: Boolean,
     onOpenBattery: () -> Unit,
-    onToggleBypass: () -> Unit,
 ) {
     val snap by LocalOverlay.current.bus.snapshot.collectAsState()
     Row(
@@ -1119,18 +1045,6 @@ private fun HyperOsPowerThermalCard(
                 color = Color(0x99FFFFFF),
             )
         }
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (bypassOn) accent else Color(0x1FFFFFFF))
-                .clickable(onClick = onToggleBypass)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-        ) {
-            Text(
-                if (bypassOn) "Bypass ON" else "Bypass",
-                style = label(9.5.sp, 650),
-                color = Color.White,
-            )
-        }
+        Text("${snap.batteryCapacity}%", style = num(12.sp, 650), color = accent)
     }
 }

@@ -8,8 +8,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.SystemProperties
-import android.provider.Settings
-import android.os.UserHandle
 import android.util.Log
 import org.yasvara.pentas.telemetry.FpsInteractor
 import kotlinx.coroutines.*
@@ -70,15 +68,6 @@ class FpsStatsCollector @Inject constructor(
 
         val summary = FpsStatsSession.computeSummary(samplesCopy)
 
-        // Read thermal profile
-        val thermalProfile = try {
-            Settings.System.getStringForUser(
-                context.contentResolver,
-                "mithermal_app_profiles",
-                UserHandle.USER_CURRENT
-            ) ?: "default"
-        } catch (_: Exception) { "unknown" }
-
         return FpsStatsSession(
             id = UUID.randomUUID().toString(),
             packageName = currentPackageName,
@@ -89,7 +78,6 @@ class FpsStatsCollector @Inject constructor(
             platform = SystemProperties.get("ro.board.platform", "unknown").uppercase(),
             model = Build.MODEL,
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            thermalProfile = thermalProfile,
             samples = samplesCopy,
             threadSnapshots = threadsCopy,
             summary = summary,

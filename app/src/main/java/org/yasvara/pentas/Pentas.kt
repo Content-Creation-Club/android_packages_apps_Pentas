@@ -17,11 +17,6 @@ import org.yasvara.pentas.cache.AppIconCache
 import org.yasvara.pentas.cache.BannerBitmapCache
 import javax.inject.Inject
 
-/**
- * On-demand Pentas UI and game-session process. Thermal policy and touch orientation live in
- * system_server, and user clock caps are persisted to mi_thermal_engine via system properties,
- * so this process stays unloaded when no game/video session or Pentas screen is open.
- */
 @HiltAndroidApp(Application::class)
 class Pentas : Hilt_Pentas() {
     @Inject lateinit var banners: BannerBitmapCache

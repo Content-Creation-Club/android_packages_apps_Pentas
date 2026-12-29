@@ -301,7 +301,6 @@ private fun ColumnScope.GpuDetailCard() {
     }.collectAsState(
         o.bus.snapshot.value.let { GpuDetailSlice(it.gpuUsage, it.gpuFreqMhz, it.gpuCapHz, it.gpuTempC, it.gpuMemMb, it.gpuUsageHistory) },
     )
-    val steps = o.perf.gpuInfo.availableHz
     val historyFloats = remember(slice.history) { slice.history.map(Int::toFloat) }
 
     CardHead("${slice.usage}", "%") {
@@ -321,16 +320,6 @@ private fun ColumnScope.GpuDetailCard() {
         guides = listOf(50f),
         modifier = Modifier.weight(1f),
     )
-
-    if (steps.isEmpty()) return
-    GpuLadder(slice.freqMhz, slice.capHz, Modifier.fillMaxWidth().height(36.dp), 3.dp)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("${steps.first() / 1_000_000}", style = num(11.sp, 500), color = cs.onSurfaceVariant)
-        Spacer(Modifier.weight(1f))
-        if (slice.capHz in 1 until steps.last()) Tag("Cap ${slice.capHz / 1_000_000} MHz", warn = true)
-        Spacer(Modifier.weight(1f))
-        Text("${steps.last() / 1_000_000} MHz", style = num(11.sp, 500), color = cs.onSurfaceVariant)
-    }
 }
 
 // ── 4. RAM Detail Card ────────────────────────────────────────────────────

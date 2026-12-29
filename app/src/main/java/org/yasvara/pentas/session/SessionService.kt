@@ -5,10 +5,7 @@
 package org.yasvara.pentas.session
 
 import android.app.Service
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Binder
@@ -27,12 +24,9 @@ import kotlinx.coroutines.launch
 import org.yasvara.pentas.Pentas
 import org.yasvara.pentas.cache.AppIconCache
 import org.yasvara.pentas.cache.BannerBitmapCache
-import org.yasvara.pentas.charging.ChargingProfileRepository
 import org.yasvara.pentas.data.PerAppSettingStore
-import org.yasvara.pentas.data.SettingsIO
 import org.yasvara.pentas.data.fpsstats.FpsStatsCollector
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
-import org.yasvara.pentas.luwes.Luwes
 import org.yasvara.pentas.overlay.OverlayState
 import org.yasvara.pentas.overlay.Sidebar
 import org.yasvara.pentas.overlay.monitor.WidgetOverlay
@@ -40,8 +34,6 @@ import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.telemetry.FpsInteractor
 import org.yasvara.pentas.telemetry.network.NetworkTelemetry
 import org.yasvara.pentas.telemetry.network.WifiLowLatencyLock
-import org.yasvara.pentas.thermal.PerfTuner
-import org.yasvara.pentas.touch.GameTouchModeManager
 import javax.inject.Inject
 
 /**
@@ -54,20 +46,15 @@ class SessionService : Hilt_SessionService() {
     @Inject lateinit var session: ActiveSessionStore
     @Inject lateinit var state: OverlayState
     @Inject lateinit var sidebar: Sidebar
-    @Inject lateinit var luwes: Luwes
     @Inject lateinit var tiles: TileRegistry
     @Inject lateinit var widgets: WidgetOverlay
     @Inject lateinit var tweaks: SessionTweaks
     @Inject lateinit var calls: CallPolicy
     @Inject lateinit var perApp: PerAppSettingStore
-    @Inject lateinit var perf: PerfTuner
-    @Inject lateinit var touch: GameTouchModeManager
     @Inject lateinit var network: NetworkTelemetry
     @Inject lateinit var fps: FpsInteractor
-    @Inject lateinit var charging: ChargingProfileRepository
     @Inject lateinit var stats: FpsStatsCollector
     @Inject lateinit var statsRepo: FpsStatsRepository
-    @Inject lateinit var io: SettingsIO
     @Inject lateinit var banners: BannerBitmapCache
     @Inject lateinit var icons: AppIconCache
 
@@ -80,17 +67,11 @@ class SessionService : Hilt_SessionService() {
     private var bound: Uri? = null
     private var statsJob: Job? = null
 
-    private val screenOn = object : BroadcastReceiver() {
-        // The panel drops back to its base report rate across suspend.
-        override fun onReceive(c: Context, i: Intent) = touch.onScreenOn()
-    }
-
     override fun onCreate() {
         super.onCreate()
         tiles.init()
         state.onGestureLock = sidebar::setGestureLock
         state.onStatsRecord = ::recordStats
-        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
     }
 
     override fun onBind(intent: Intent): IBinder {
@@ -127,49 +108,29 @@ class SessionService : Hilt_SessionService() {
         Log.i(TAG, "Start ${SidebarMode.toString(mode)} $pkg")
         session.start(pkg, mode)
         tweaks.restore()
-        if (mode == SidebarMode.MODE_GAME) {
-            startGame(pkg)
-        } else if (mode == SidebarMode.MODE_VIDEO) {
-            ioExecutor.execute { perApp.applySession(pkg, isGame = false) }
+        if (mode == SidebarMode.MODE_GAME) startGame(pkg)
+        if (mode == SidebarMode.MODE_GAME || mode == SidebarMode.MODE_VIDEO) {
+            ioExecutor.execute { perApp.applySession(pkg) }
         }
         sidebar.start(pkg, mode)
         publish(pkg, mode)
     }
 
-    /** Video and game sessions only touch the hardware for games. */
     private fun startGame(pkg: String) {
-        runCatching { luwes.onSessionStart(pkg) }
         setBoost(true)
         tweaks.apply()
-        ioExecutor.execute {
-            io.setProp(PROP_SCHED_LIB, pkg)
-            perApp.applySession(pkg, isGame = true)
-            perf.applyForGame(pkg)
-            charging.applyActiveProfile(pkg)
-        }
-        touch.onGameStart(pkg)
         wifiLock.acquire(pkg)
         network.start()
         widgets.start()
         calls.start()
     }
 
-    private fun stopGame(pkg: String?) {
+    private fun stopGame() {
         recordStats(false)
         calls.stop()
         widgets.stop()
         network.stop()
         wifiLock.release()
-        touch.onGameStop()
-        ioExecutor.execute {
-            charging.applyActiveProfile(null)
-            perf.applyGlobal()
-            perApp.clearSession(pkg)
-            io.setProp(PROP_SCHED_LIB, "none")
-        }
-        // Hide HUD is for one session's footage, never the next start, unless it was asked
-        // while the game ran unarmed and waits for that start.
-        pkg?.let { runCatching { luwes.onSessionEnd(it) } }
         tweaks.restore()
         setBoost(false)
     }
@@ -181,10 +142,10 @@ class SessionService : Hilt_SessionService() {
         val wasVideo = session.mode == SidebarMode.MODE_VIDEO
         session.start(pkg, mode)
         if (mode == SidebarMode.MODE_VIDEO && !wasVideo) {
-            ioExecutor.execute { perApp.applySession(pkg, isGame = false) }
+            ioExecutor.execute { perApp.applySession(pkg) }
             (application as? Pentas)?.evictBannersIfNoUi()
         } else if (wasVideo && mode != SidebarMode.MODE_VIDEO) {
-            ioExecutor.execute { perApp.clearSession(pkg) }
+            ioExecutor.execute { perApp.clearSession() }
         }
         sidebar.modeChanged(mode)
     }
@@ -193,11 +154,8 @@ class SessionService : Hilt_SessionService() {
         val pkg = session.currentPackage ?: return
         Log.i(TAG, "Stop $pkg")
         sidebar.end()
-        if (session.isGame) {
-            stopGame(pkg)
-        } else {
-            ioExecutor.execute { perApp.clearSession(pkg) }
-        }
+        if (session.isGame) stopGame()
+        ioExecutor.execute { perApp.clearSession() }
         fps.reset()
         session.stop()
         publish(null, SidebarMode.MODE_NONE)
@@ -241,7 +199,6 @@ class SessionService : Hilt_SessionService() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(screenOn) }
         stop()
         banners.evictAll()
         icons.clear()
@@ -257,7 +214,5 @@ class SessionService : Hilt_SessionService() {
         const val HOST = "session"
         const val KEY_SESSION_LIVE = "pentas_session_live"
         const val KEY_LAST_GAME = "pentas_last_game"
-        /** Read by init: the game process that gets the extra scheduler library. */
-        private const val PROP_SCHED_LIB = "persist.sys.pentas.sched_lib_extra"
     }
 }

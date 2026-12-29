@@ -131,7 +131,6 @@ private class FpsStatsSessionDeserializer : JsonDeserializer<FpsStatsSession> {
             platform = obj.str("platform"),
             model = obj.str("model"),
             osVersion = obj.str("osVersion"),
-            thermalProfile = obj.str("thermalProfile"),
             samples = obj.getAsJsonArray("samples")?.map { parseSample(it.asJsonObject) } ?: emptyList(),
             threadSnapshots = obj.getAsJsonArray("threadSnapshots")?.map { parseThreadSnapshot(it.asJsonObject) } ?: emptyList(),
             summary = parseSummary(obj.getAsJsonObject("summary") ?: JsonObject()),

@@ -8,7 +8,6 @@ import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,10 +64,9 @@ import org.yasvara.pentas.overlay.theme.FloatingAppDockColumn
 import org.yasvara.pentas.overlay.theme.GamebarTheme
 import org.yasvara.pentas.overlay.theme.ThemeQuickSwitcherOverlay
 import org.yasvara.pentas.overlay.theme.ThemeTileIcon
-import org.yasvara.pentas.overlay.theme.applyTierThermal
-import org.yasvara.pentas.overlay.theme.currentThermalTier
+import org.yasvara.pentas.overlay.theme.tierModes
+import org.yasvara.pentas.overlay.theme.tierNames
 import org.yasvara.pentas.overlay.theme.openGameSettings
-import org.yasvara.pentas.overlay.theme.rememberBypassCharging
 import org.yasvara.pentas.overlay.theme.rememberSessionDuration
 import org.yasvara.pentas.overlay.theme.rttColor
 import org.yasvara.pentas.overlay.theme.themeAccent
@@ -86,10 +83,10 @@ import kotlin.math.roundToInt
  * 1:1 Vivo / iQOO Ultra Game Mode / Game Cube (`com.vivo.gamecube` v14.0.10):
  * - Two-card floating pair (`62dp` EdgeDockView + `6dp` gap + `250dp` EdgeExpandPageView = `318dp x 335dp`),
  *   `20dp` squircle corners, `#F2202020` fill, mirrored cleanly by screen edge
- * - Tab 1 (Performance): Dual morphing CPU/GPU frequency rings (Battery Saver `#7DDB89` / Balanced `#92D5FF` /
- *   Monster `#FFC72C->#E6822C` 3D torus) + 3-col telemetry (Duration, FPS, Battery) + 3-pill `ModeShiftBar`
+ * - Tab 1 (Performance): Dual morphing CPU/GPU frequency rings (Battery Saver `#7DDB89` / Standard `#92D5FF` /
+ *   Performance `#FFC72C->#E6822C` 3D torus) + 3-col telemetry (Duration, FPS, Battery) + 3-pill `ModeShiftBar`
  *   with ambient under-glow + `#FFC72C` capsule Brightness slider + Network Ping & Wi-Fi/Data `50dp` cards
- * - Tab 2 (Engine / Q-Chip Zone): 3 stacked dark cards wired to real Pentas Kelir, FrameFX/Touch & Dolby/Bypass
+ * - Tab 2 (Engine / Q-Chip Zone): graphics, touch and sound settings
  * - Tab 3 (Game tools): 3-column `46dp x 46dp` (`11.52dp` radius) tiles (`#A6FFFFFF` ON / `#26FFFFFF` OFF)
  */
 @Singleton
@@ -111,9 +108,7 @@ class VivoCubeTheme @Inject constructor() : GamebarTheme {
         val pickerOpen by o.state.themePickerOpen
         val alpha = themePanelAlpha()
 
-        val pkg = o.pkg
-        LaunchedEffect(pkg) { if (pkg != null) o.state.profile.intValue = o.perApp.thermalProfile(pkg) }
-        val tier = currentThermalTier(o.state.profile.intValue)
+        val tier = tierModes.indexOf(o.state.gameMode.intValue)
 
         var activeTab by remember { mutableIntStateOf(0) } // 0 = Performance, 1 = Engine (Q-Chip), 2 = Game Tools
         val vivoGold = themeAccent(Color(0xFFFFCF44))
@@ -212,7 +207,7 @@ class VivoCubeTheme @Inject constructor() : GamebarTheme {
                         vivoGold = vivoGold,
                         onSelectTier = { idx ->
                             haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            applyTierThermal(o, idx)
+                            o.selectGameMode(tierModes[idx])
                         },
                     )
 
@@ -384,12 +379,12 @@ private fun VivoPerformancePanel(
             ) {
                 VivoNetworkPingReadout()
                 Text(
-                    "Perf tuner",
+                    "Game mode",
                     style = label(10.5.sp, 600),
                     color = vivoGold,
                     modifier = Modifier.clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        o.state.tuner(TunerTab.PERF)
+                        o.state.tuner(TunerTab.MODE)
                     },
                 )
             }
@@ -519,8 +514,8 @@ private fun VivoMorphingRing(
 ) {
     val boxSize = when (tier) {
         0 -> 62.dp // Battery Saver flat compact ring
-        2 -> 84.dp // Monster 3D amber torus
-        else -> 76.dp // Balanced glowing cyan orb
+        2 -> 84.dp // Performance 3D amber torus
+        else -> 76.dp // Standard glowing cyan orb
     }
     val titleColor = when (tier) {
         2 -> if (isCpu) Color(0xFFE6822C) else Color(0xFFFFC72C)
@@ -590,7 +585,7 @@ private fun VivoMorphingRing(
                             }
 
                             1 -> {
-                                // Balanced: luminous sky-blue/cyan glowing orbital ring (`#92D5FF`) + 6 o'clock needle
+                                // Standard: luminous sky-blue/cyan glowing orbital ring (`#92D5FF`) + 6 o'clock needle
                                 drawCircle(brush = balGlowBrush!!)
                                 drawCircle(Color(0x2492D5FF), radius = ringRadius, style = trackStroke)
                                 drawArc(
@@ -613,7 +608,7 @@ private fun VivoMorphingRing(
                             }
 
                             else -> {
-                                // Monster Mode: 3D-tilted amber-gold split energy torus (`#FFC72C` -> `#E6822C`)
+                                // Performance Mode: 3D-tilted amber-gold split energy torus (`#FFC72C` -> `#E6822C`)
                                 drawCircle(brush = monsterGlowBrush!!)
                                 rotate(degrees = if (isCpu) -16f else 16f) {
                                     drawOval(
@@ -656,7 +651,6 @@ private fun VivoModeShiftBar(
     val glowBrushes = remember(pillColors) {
         pillColors.map { c -> Brush.verticalGradient(listOf(c.copy(alpha = 0.35f), Color.Transparent)) }
     }
-    val labels = remember { listOf("Saver", "Balanced", "Monster") }
 
     Column(modifier) {
         Row(
@@ -669,7 +663,7 @@ private fun VivoModeShiftBar(
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            labels.forEachIndexed { idx, name ->
+            tierNames.forEachIndexed { idx, name ->
                 val selected = idx == tier
                 val bg by animateColorAsState(if (selected) pillColors[idx] else Color.Transparent, label = "vivoMode")
                 Box(
@@ -750,9 +744,6 @@ private fun VivoQChipEnginePanel(
     val o = LocalOverlay.current
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val (_, bypassOn, toggleBypass) = rememberBypassCharging()
-    val kelirTile = o.tiles.find("kelir")
-    val kelirOn = kelirTile?.observeEnabled()?.value ?: false
 
     Column(
         Modifier
@@ -787,22 +778,10 @@ private fun VivoQChipEnginePanel(
         }
 
         // 3 stacked Q-Chip dark feature cards (`#4D000000`, `8dp` radius, `54dp` icon well)
-        if (kelirTile != null) VivoQChipCard(
-            title = "Kelir Color Engine",
-            subtitle = if (kelirOn) "Live color grading active · Tap to tune" else "Enhance contrast, HDR & visual presets",
-            iconRes = R.drawable.sym_palette,
-            active = kelirOn,
-            accent = vivoGold,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                o.state.tuner(TunerTab.KELIR)
-            },
-        )
         VivoQChipCard(
-            title = "FrameFX & Touch",
-            subtitle = "Upscale, texture, Luwes & touch sampling",
-            iconRes = R.drawable.sym_touch_app,
-            active = false,
+            title = "Graphics",
+            subtitle = "Display settings",
+            iconRes = R.drawable.sym_palette,
             accent = vivoGold,
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -810,14 +789,23 @@ private fun VivoQChipEnginePanel(
             },
         )
         VivoQChipCard(
-            title = if (bypassOn) "Bypass Charge · ON" else "Bypass & Audio",
-            subtitle = if (bypassOn) "Direct AC power active · Tap to toggle" else "Direct bypass charging & Dolby gaming",
-            iconRes = R.drawable.sym_bolt,
-            active = bypassOn,
+            title = "Touch",
+            subtitle = "Touch settings",
+            iconRes = R.drawable.sym_touch_app,
             accent = vivoGold,
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                toggleBypass()
+                o.state.tuner(TunerTab.TOUCH)
+            },
+        )
+        VivoQChipCard(
+            title = "Sound",
+            subtitle = "Audio settings",
+            iconRes = R.drawable.sym_graphic_eq,
+            accent = vivoGold,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                o.state.tuner(TunerTab.SOUND)
             },
         )
 
@@ -840,7 +828,6 @@ private fun VivoQChipCard(
     title: String,
     subtitle: String,
     iconRes: Int,
-    active: Boolean,
     accent: Color,
     onClick: () -> Unit,
 ) {
@@ -849,8 +836,7 @@ private fun VivoQChipCard(
             .fillMaxWidth()
             .height(74.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) accent.copy(alpha = 0.16f) else Color(0x4D000000))
-            .then(if (active) Modifier.border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(8.dp)) else Modifier)
+            .background(Color(0x4D000000))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -860,10 +846,10 @@ private fun VivoQChipCard(
             Modifier
                 .size(52.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (active) accent.copy(alpha = 0.24f) else Color(0x14FFFFFF)),
+                .background(Color(0x14FFFFFF)),
             contentAlignment = Alignment.Center,
         ) {
-            Glyph(iconRes, if (active) accent else Color.White, 22.dp)
+            Glyph(iconRes, accent, 22.dp)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = label(12.sp, 600), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -882,7 +868,6 @@ private fun VivoGameToolsPanel(
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val tiles = unifiedOverlayTiles()
-    val (_, bypassOn, toggleBypass) = rememberBypassCharging()
 
     val toolItems = buildList<@Composable () -> Unit> {
         tiles.forEach { t ->
@@ -898,17 +883,6 @@ private fun VivoGameToolsPanel(
                     icon = { tint -> ThemeTileIcon(t, tint, 20.dp) },
                 )
             }
-        }
-        add {
-            VivoToolTile(
-                label = "Bypass",
-                active = bypassOn,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    toggleBypass()
-                },
-                icon = { tint -> Glyph(R.drawable.sym_bolt, tint, 20.dp) },
-            )
         }
         add {
             VivoToolTile(
