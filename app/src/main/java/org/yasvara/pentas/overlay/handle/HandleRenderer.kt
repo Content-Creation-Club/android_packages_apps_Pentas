@@ -69,7 +69,7 @@ private val BatteryTrackSheen = Color(0x26FFFFFF)
 /** Optional live telemetry fed into telemetry-aware pill styles (FPS Badge, Thermal Pulse, Battery Arc, Mini Island). */
 @Immutable
 data class HandleTelemetry(
-    val fps: Int = 120,
+    val fps: Int? = null,
     val tempC: Float = 38f,
     val batteryPct: Int = 80,
 )
@@ -472,7 +472,7 @@ fun HandleVisual(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "${telemetry.fps}",
+                    text = telemetry.fps?.toString() ?: "--",
                     style = fpsTextStyle,
                     color = accent,
                     maxLines = 1,
@@ -1066,7 +1066,7 @@ fun HandleVisual(
                         },
                 )
                 Text(
-                    text = "${telemetry.fps}",
+                    text = telemetry.fps?.toString() ?: "--",
                     style = islandTextStyle,
                     color = Color.White,
                     maxLines = 1,

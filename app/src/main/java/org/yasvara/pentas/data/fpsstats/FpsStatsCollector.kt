@@ -217,6 +217,7 @@ class FpsStatsCollector @Inject constructor(
         prevThreadTicks = currentThreadTicks
         prevTotalCpuTicks = currentTotalCpu
 
+        if (threads.isEmpty()) return null
         // Sort by CPU usage descending, take top 20
         return ThreadSnapshot(
             timestampMs = System.currentTimeMillis(),
