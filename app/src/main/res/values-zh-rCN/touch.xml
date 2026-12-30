@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 YorokobiMaster; SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="game_touch_defaults">游戏触控默认设置</string>
+    <string name="game_touch_summary">触控实验室与所有游戏共用的设置</string>
+    <string name="game_touch">使用游戏默认设置</string>
+    <string name="game_touch_scope">仅在游戏中应用。为单个游戏指定的参数优先生效，关闭此开关后仍然有效。</string>
+    <string name="touch_lab_summary">测试抖动、线性度、卡顿与 18×39 网格边缘覆盖</string>
+    <string name="touch_report_rate">触控上报率</string>
+    <string name="touch_system">跟随系统</string>
+    <string name="touch_requested">请求 %1$d Hz</string>
+    <string name="touch_auto">自动</string>
+    <string name="touch_default">默认</string>
+    <string name="touch_edge">边缘防误触</string>
+    <string name="touch_off">关闭</string>
+    <string name="touch_low">低</string>
+    <string name="touch_mid">中</string>
+    <string name="touch_high">高</string>
+    <string name="touch_response">触控响应</string>
+    <string name="touch_fast">快速</string>
+    <string name="touch_stable">稳定</string>
+    <string name="touch_manual">手动</string>
+    <string name="touch_manual_hint">调整滑动跟手性或瞄准灵敏度后，本游戏将改用手动参数。</string>
+    <string name="touch_tolerance">滑动跟手性</string>
+    <string name="touch_aim">瞄准灵敏度</string>
+    <string name="touch_stability">点击稳定性</string>
+    <string name="touch_reset">重置</string>
+</resources>

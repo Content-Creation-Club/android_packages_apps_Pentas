@@ -39,7 +39,6 @@ interface GamebarTheme {
     /** Renders the theme's Home / Gamebar surface using live [org.yasvara.pentas.overlay.LocalOverlay] state. */
     @Composable
     fun Render(
-        mode: Int,
         onLeft: Boolean,
         close: () -> Unit,
     )

@@ -5,7 +5,6 @@
 package org.yasvara.pentas.overlay
 
 import androidx.compose.runtime.staticCompositionLocalOf
-import org.yasvara.pentas.audio.DolbyController
 import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.PerAppSettingStore
 import org.yasvara.pentas.data.SystemSettings
@@ -18,7 +17,6 @@ import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.session.ActiveSessionStore
 import org.yasvara.pentas.telemetry.FpsInteractor
 import org.yasvara.pentas.telemetry.TelemetryBus
-import org.yasvara.pentas.telemetry.network.NetworkTelemetry
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,10 +30,8 @@ class Overlay @Inject constructor(
     val tiles: TileRegistry,
     val bus: TelemetryBus,
     val fps: FpsInteractor,
-    val network: NetworkTelemetry,
     val brightness: Brightness,
     val perApp: PerAppSettingStore,
-    val dolby: DolbyController,
     val widgets: WidgetOverlay,
     val record: RecordController,
     val media: MediaSource,
@@ -45,7 +41,6 @@ class Overlay @Inject constructor(
     val pkg: String? get() = session.currentPackage
 
     fun selectGameMode(mode: Int) {
-        if (!session.isGame) return
         val game = pkg ?: return
         perApp.setGameMode(game, mode)
         state.gameMode.intValue = perApp.gameMode(game)

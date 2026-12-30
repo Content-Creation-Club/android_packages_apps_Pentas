@@ -4,10 +4,9 @@
  */
 package org.yasvara.pentas.overlay.dock
 
+import android.app.ActivityOptions
 import android.content.Context
-import android.content.Intent
 import android.graphics.Rect
-import android.os.UserHandle
 import android.util.Log
 import android.view.View
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -27,33 +26,20 @@ fun screenBoundsOf(view: View, coords: LayoutCoordinates): Rect? {
     return if (r > l && bot > t) Rect(l, t, r, bot) else null
 }
 
-private const val FREEFORM_PACKAGE = "com.libremobileos.freeform"
-private const val ACTION_START_FREEFORM = "com.libremobileos.freeform.START_FREEFORM"
-
-/** Whether LMOFreeform, which opens apps in floating windows on PenguinOS, is installed. */
-fun freeformAvailable(context: Context): Boolean =
-    runCatching { context.packageManager.getApplicationInfo(FREEFORM_PACKAGE, 0).enabled }.getOrDefault(false)
-
-/**
- * Opens [pkg] as an LMOFreeform floating window; LMOFreeform owns size and position.
- * [sourceBounds] is accepted for parity with Yasvara's Layang launcher, which morphs the window
- * out of the tapped icon; LMOFreeform has no such transition, so it is unused here.
- */
-@Suppress("UNUSED_PARAMETER")
-fun openInWindow(context: Context, pkg: String, sourceBounds: Rect? = null) {
-    val activity = runCatching {
-        context.packageManager.getLaunchIntentForPackage(pkg)?.component?.className
-    }.getOrNull()
-    if (activity == null) {
-        Log.w("Pentas", "No launcher activity for $pkg")
-        return
+/** WindowManager owns window placement and resize policy. */
+fun Shortcuts.openInWindow(context: Context, pkg: String, sourceBounds: Rect?, onOpened: () -> Unit) {
+    val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return
+    // A disabled Moment request would otherwise be launched as a normal activity.
+    if (!canOpenInWindow(context)) return
+    intent.addFlags(SHORTCUT_FLAGS)
+    intent.sourceBounds = sourceBounds
+    val options = ActivityOptions.makeBasic().apply {
+        setLaunchWindowingMode(SHORTCUT_WINDOW_MODE)
     }
     runCatching {
-        context.sendBroadcast(
-            Intent(ACTION_START_FREEFORM).setPackage(FREEFORM_PACKAGE)
-                .putExtra("packageName", pkg)
-                .putExtra("activityName", activity)
-                .putExtra("userId", UserHandle.myUserId()),
-        )
-    }.onFailure { Log.w("Pentas", "Freeform launch of $pkg failed", it) }
+        context.startActivity(intent, options.toBundle())
+    }.onSuccess {
+        recordLaunch(pkg)
+        onOpened()
+    }.onFailure { Log.w("Pentas", "Window launch of $pkg failed", it) }
 }

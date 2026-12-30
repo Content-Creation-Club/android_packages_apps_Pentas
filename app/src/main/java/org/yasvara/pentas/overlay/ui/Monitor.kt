@@ -31,8 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,32 +77,11 @@ fun Monitor(modifier: Modifier, controls: @Composable ColumnScope.() -> Unit) {
     val o = LocalOverlay.current
     val slotState = rememberMonitorSlotState()
     val slots = slotState.slots
-    val legacyOpen by o.state.metric
-
-    var openMetric by remember {
-        mutableStateOf(legacyOpen?.let { MonitorMetric.fromLegacyMetric(it) })
-    }
+    var openMetric by o.state.metric
     var lastOpenMetric by remember {
         mutableStateOf(openMetric ?: slots.first())
     }
-    var focalSlotIndex by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(legacyOpen) {
-        if (legacyOpen != null) {
-            val mapped = MonitorMetric.fromLegacyMetric(legacyOpen!!)
-            openMetric = mapped
-            lastOpenMetric = mapped
-            val idx = slotState.currentSlots.indexOf(mapped)
-            if (idx >= 0) focalSlotIndex = idx
-        }
-    }
-
-    LaunchedEffect(slots, openMetric) {
-        o.bus.setIoConsumerActive(MonitorMetric.IO in slots || openMetric == MonitorMetric.IO)
-    }
-    DisposableEffect(o.bus) {
-        onDispose { o.bus.setIoConsumerActive(false) }
-    }
+    var focalSlotIndex by remember { mutableIntStateOf(slots.indexOf(lastOpenMetric).coerceAtLeast(0)) }
 
     fun toggleMetric(slotIndex: Int, metric: MonitorMetric) {
         focalSlotIndex = slotIndex.coerceIn(0, MonitorMetric.SLOT_COUNT - 1)
@@ -113,7 +90,6 @@ fun Monitor(modifier: Modifier, controls: @Composable ColumnScope.() -> Unit) {
         if (next != null) {
             lastOpenMetric = next
         }
-        o.state.metric.value = next?.toLegacyMetric()
     }
 
     val isExpanded = openMetric != null
@@ -216,7 +192,6 @@ fun Monitor(modifier: Modifier, controls: @Composable ColumnScope.() -> Unit) {
 
 // ── widgets ───────────────────────────────────────────────────────────────
 
-/** Settings for the native Rust HUD widgets; open widgets can be dragged meanwhile. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WidgetsPage() {
@@ -230,11 +205,9 @@ fun WidgetsPage() {
         Widget.entries.forEachIndexed { i, w ->
             val enabled = set.enabled(w)
             val subtitle = when (w) {
-                Widget.CLASSIC -> "Rings + per-cluster micro table"
-                Widget.MINI -> "Top bar · dynamic stacked icons"
-                Widget.PROCESSES -> "Compact CPU bars · tap header to cycle"
+                Widget.CLASSIC -> "Detailed metrics"
+                Widget.MINI -> "Compact status bar"
                 Widget.TEMP -> "CPU · GPU · Battery thermal pill"
-                Widget.NETWORK -> "Live graph + kernel RTT"
             }
             Block(shape = Kit.connected(i, Widget.entries.size), padding = 10.dp) {
                 Row(
@@ -246,49 +219,32 @@ fun WidgetsPage() {
                         Text(w.label, style = label(13.sp, 600), color = cs.onSurface)
                         Text(subtitle, style = label(10.sp), color = cs.onSurfaceVariant)
                     }
-                    if (enabled && w != Widget.MINI) {
-                        val isMini = set.isCollapsed(w)
-                        Text(
-                            if (isMini) "Pill" else "Full",
-                            Modifier.clip(RoundedCornerShape(8.dp))
-                                .background(if (isMini) cs.secondaryContainer else cs.surfaceContainerHigh)
-                                .clickable {
-                                    haptics.play(HapticToken.ChipSelect)
-                                    set.toggleCollapsed(w)
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = label(10.5.sp, 600),
-                            color = if (isMini) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                        )
-                    }
                     Toggle(enabled, { set.setEnabled(w, it) })
                 }
-                if (w.fields.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        w.fields.forEach { f ->
-                            val on = set.shows(w, f)
-                            Text(
-                                f.label,
-                                Modifier.clip(RoundedCornerShape(if (on) 10.dp else 6.dp))
-                                    .background(if (on) cs.secondaryContainer else cs.surfaceContainerHigh)
-                                    .clickable {
-                                        haptics.play(if (!on) HapticToken.SwitchOn else HapticToken.SwitchOff)
-                                        set.setShows(w, f, !on)
-                                    }
-                                    .padding(horizontal = 7.dp, vertical = 3.dp),
-                                style = label(10.5.sp, if (on) 600 else 500),
-                                color = if (on) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                            )
-                        }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    w.fields.forEach { f ->
+                        val on = set.shows(w, f)
+                        Text(
+                            f.label,
+                            Modifier.clip(RoundedCornerShape(if (on) 10.dp else 6.dp))
+                                .background(if (on) cs.secondaryContainer else cs.surfaceContainerHigh)
+                                .clickable {
+                                    haptics.play(if (!on) HapticToken.SwitchOn else HapticToken.SwitchOff)
+                                    set.setShows(w, f, !on)
+                                }
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            style = label(10.5.sp, if (on) 600 else 500),
+                            color = if (on) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                        )
                     }
                 }
                 if (w == Widget.MINI) {
                     Segmented(
                         listOf("Top Left" to 1, "Top Center" to 0, "Top Right" to 2),
-                        set.miniAnchor.takeIf { it in 0..2 } ?: 0,
+                        set.miniAnchor,
                         { set.miniAnchor = it },
                         height = 26.dp,
                     )
@@ -310,7 +266,7 @@ fun WidgetsPage() {
         }
         Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Glyph(R.drawable.sym_drag_pan, cs.onSurfaceVariant, 14.dp)
-            Text("Drag anytime · double-tap or tap pill to minimize/expand", style = label(10.5.sp), color = cs.onSurfaceVariant)
+            Text("Drag widgets here to reposition them", style = label(10.5.sp), color = cs.onSurfaceVariant)
         }
     }
 }

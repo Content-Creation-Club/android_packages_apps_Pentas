@@ -89,7 +89,7 @@ import kotlin.math.sin
  * - Two detached smoked-glass surfaces (`332dp x 336dp` land / `324dp x 336dp` port):
  *   - Outer `60dp`/`54dp` full-capsule (`30dp` radius) nav bar: 3 vertical tabs (Perf / Tools / Me) + circular quick apps
  *   - Inner `266dp x 336dp` (`20dp` radius) main panel
- * - Tab 1 (Performance): `HYPERBOOST` horizon arc + dual symmetrical FPS & Network tachometer dials + center Battery
+ * - Tab 1 (Performance): `HYPERBOOST` horizon arc + dual symmetrical FPS & CPU tachometer dials + center Battery
  *   + 3-mode sliding pill (`Battery saver #77DBDB` / `Standard #7DDB1F` / `Performance #FA4F00`) + enhancement rows
  * - Tab 2 (Tools): 3-col compact perf bar + `36dp` `#A5FFFFFF` brightness pill w/ integrated lock + 3-col `66dp` inverted tiles
  * - Tab 3 (Me): Pentas session summary, record, widgets, theme switcher & settings
@@ -99,7 +99,7 @@ class ColorOsTheme @Inject constructor() : GamebarTheme {
     override val id = "coloros"
     override val name = "ColorOS HyperBoost"
     override val tag = "1:1 ColorOS 16"
-    override val description = "Detached 60dp nav capsule, dual FPS & Ping dials, 3-mode HyperBoost pill & 3-col inverted glass tiles."
+    override val description = "Detached 60dp nav capsule, dual FPS & CPU dials, 3-mode HyperBoost pill & 3-col inverted glass tiles."
     override val signatureAccent = Color(0xFF64BD0B)
     override val iconRes = R.drawable.ic_brand_coloros
     override val sortOrder = 2
@@ -107,7 +107,7 @@ class ColorOsTheme @Inject constructor() : GamebarTheme {
     override fun preferredHeightDp(isLandscape: Boolean): Int = 336
 
     @Composable
-    override fun Render(mode: Int, onLeft: Boolean, close: () -> Unit) {
+    override fun Render(onLeft: Boolean, close: () -> Unit) {
         OplusGameAssistantSurface(
             brandWordmark = "HYPERBOOST",
             primaryBrandColor = Color(0xFF64BD0B),
@@ -362,7 +362,7 @@ private fun OplusPerformanceTab(
                 }
             }
 
-            // Dual Symmetrical Tachometer Dials (Left FPS clockwise, Right Network counter-clockwise) + Center Battery
+            // Dual Symmetrical Tachometer Dials (Left FPS clockwise, Right CPU counter-clockwise) + Center Battery
             OplusPerformanceDialsRow(
                 dialGlow = dialGlow,
                 modifier = Modifier
@@ -470,15 +470,14 @@ private fun OplusPerformanceDialsRow(
     val o = LocalOverlay.current
     val snap by o.bus.snapshot.collectAsState()
     val fpsHistory by o.fps.realFpsHistory.collectAsState()
-    val liveFps = (fpsHistory.lastOrNull() ?: 60f).roundToInt()
-    val rttMs = snap.net.rttMs
+    val liveFps = fpsHistory.lastOrNull()?.roundToInt()
 
     Box(modifier) {
         OplusTachometerDial(
             title = "FPS",
-            value = "$liveFps",
+            value = liveFps?.toString() ?: "--",
             unit = "fps",
-            fraction = (liveFps / 120f).coerceIn(0.08f, 1f),
+            fraction = ((liveFps ?: 0) / 120f).coerceIn(0f, 1f),
             clockwise = true,
             accent = dialGlow,
             modifier = Modifier.size(108.dp).align(Alignment.CenterStart),
@@ -506,10 +505,10 @@ private fun OplusPerformanceDialsRow(
         }
 
         OplusTachometerDial(
-            title = "Network",
-            value = if (rttMs > 0) "$rttMs" else "--",
-            unit = "ms",
-            fraction = if (rttMs > 0) (1f - (rttMs / 200f).coerceIn(0f, 0.9f)) else 0.55f,
+            title = "CPU",
+            value = snap.cpuUsageTotal.toString(),
+            unit = "%",
+            fraction = snap.cpuUsageTotal / 100f,
             clockwise = false,
             accent = dialGlow,
             modifier = Modifier.size(108.dp).align(Alignment.CenterEnd),
@@ -527,7 +526,7 @@ private fun OplusTachometerDial(
     accent: Color,
     modifier: Modifier = Modifier,
 ) {
-    val animFracState = animateFloatAsState(fraction.coerceIn(0.05f, 1f), Kit.default(), label = "oplusDial")
+    val animFracState = animateFloatAsState(fraction.coerceIn(0f, 1f), Kit.default(), label = "oplusDial")
     val wedgePath = remember { Path() }
     Box(modifier, contentAlignment = Alignment.Center) {
         Spacer(
@@ -860,8 +859,7 @@ private fun OplusToolsPerfHeader(
     val o = LocalOverlay.current
     val snap by o.bus.snapshot.collectAsState()
     val fpsHistory by o.fps.realFpsHistory.collectAsState()
-    val liveFps = (fpsHistory.lastOrNull() ?: 60f).roundToInt()
-    val rttMs = snap.net.rttMs
+    val liveFps = fpsHistory.lastOrNull()?.roundToInt()
 
     Row(
         Modifier
@@ -874,11 +872,11 @@ private fun OplusToolsPerfHeader(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("FPS", style = label(9.5.sp, 500), color = Color(0x99FFFFFF))
-            Text("$liveFps", style = num(10.5.sp, 700), color = primaryAccent)
+            Text(liveFps?.toString() ?: "--", style = num(10.5.sp, 700), color = primaryAccent)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Net", style = label(9.5.sp, 500), color = Color(0x99FFFFFF))
-            Text(if (rttMs > 0) "${rttMs}ms" else "--", style = num(10.5.sp, 700), color = primaryAccent)
+            Text("CPU", style = label(9.5.sp, 500), color = Color(0x99FFFFFF))
+            Text("${snap.cpuUsageTotal}%", style = num(10.5.sp, 700), color = primaryAccent)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("%.0f°C".format(snap.batteryTempC), style = label(9.5.sp, 500), color = Color(0x99FFFFFF))

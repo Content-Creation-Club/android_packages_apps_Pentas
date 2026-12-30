@@ -69,8 +69,8 @@ class SessionTweaks @Inject constructor(
                 putInt(K_RINGER, audio.ringerModeInternal)
                 audio.ringerModeInternal = settings.ringerMode
             }
-            if (settings.noThreeScreenshot) {
-                putInt(K_THREE_SCREENSHOT, system.threeScreenshot)
+            if (settings.noThreeScreenshot && system.threeScreenshot == 1) {
+                putInt(K_THREE_SCREENSHOT, 1)
                 system.threeScreenshot = 0
             }
         }

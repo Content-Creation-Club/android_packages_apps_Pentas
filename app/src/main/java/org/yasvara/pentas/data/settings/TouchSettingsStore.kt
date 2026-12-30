@@ -4,98 +4,130 @@
  */
 package org.yasvara.pentas.data.settings
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import me.sandai.touchfeature.TouchRequest
+import me.sandai.touchfeature.TouchSession
+import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.SettingsIO
+import org.yasvara.pentas.session.ActiveSessionStore
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Per-game preferences. A missing scan-rate override follows the system setting. */
+/** Null fields are inherited. A preset and the two manual tracking controls share thresholds. */
+internal data class TouchProfile(
+    val reportHz: Int? = null,
+    val edge: Int? = null,
+    val tolerance: Int? = null,
+    val aimSensitivity: Int? = null,
+    val tapStability: Int? = null,
+    val stable: Boolean? = null,
+) {
+    val manual get() = tolerance != null || aimSensitivity != null
+
+    fun resolve(defaults: TouchProfile): TouchProfile {
+        val preset = stable ?: defaults.stable.takeUnless { manual }
+        val sliders = defaults.takeIf { it.stable == null }
+        return TouchProfile(
+            reportHz = reportHz ?: defaults.reportHz,
+            edge = edge ?: defaults.edge,
+            tolerance = if (preset != null) null else tolerance ?: sliders?.tolerance,
+            aimSensitivity = if (preset != null) null else aimSensitivity ?: sliders?.aimSensitivity,
+            tapStability = tapStability ?: defaults.tapStability,
+            stable = preset,
+        )
+    }
+}
+
+/** The app and sidebar edit the same sparse preferences. Only the running game submits a request. */
 @Singleton
-class TouchSettingsStore @Inject constructor(private val io: SettingsIO) {
-
-    companion object {
-        const val KEY_TOUCH_EDGE_FILTER_V2 = "pentas_touch_edge_filter"
-        const val KEY_TOUCH_STABLE = "pentas_touch_stable"
-        const val KEY_TOUCH_SCAN_RATE = "pentas_touch_scan_rate"
-        const val KEY_TOUCH_UP_THRESHOLD = "pentas_touch_up_threshold"
-        const val KEY_TOUCH_TOLERANCE = "pentas_touch_tolerance"
-        const val KEY_TOUCH_AIM_SENSITIVITY = "pentas_touch_aim_sensitivity"
-        const val KEY_TOUCH_TAP_STABILITY = "pentas_touch_tap_stability"
-        const val KEY_TOUCH_EXPERT_MODE = "pentas_touch_expert_mode"
-
-        const val DEFAULT_TUNE_LEVEL = 2
-        const val MIN_TUNE_LEVEL = 0
-        const val MAX_TUNE_LEVEL = 4
-
-        const val DEFAULT_EXPERT_MODE = 1
-        const val MIN_EXPERT_MODE = 1
-        const val MAX_EXPERT_MODE = 3
+class TouchSettingsStore @Inject constructor(
+    private val io: SettingsIO,
+    settings: AppSettings,
+    private val session: ActiveSessionStore,
+) {
+    private companion object {
+        const val EDGE = "pentas_touch_edge_filter"
+        const val STABLE = "pentas_touch_stable"
+        const val RATE = "pentas_touch_scan_rate"
+        const val TOLERANCE = "pentas_touch_tolerance"
+        const val AIM = "pentas_touch_aim_sensitivity"
+        const val STABILITY = "pentas_touch_tap_stability"
     }
 
-    fun scanRateHz(pkg: String): Int =
-        when (val hz = io.getPerAppInt(KEY_TOUCH_SCAN_RATE, pkg, 0)) {
-            240, 480 -> hz
-            else -> 0
+    private val client = TouchSession()
+    private val prefs = settings.observable
+    private val enabled = prefs.boolean("pentas_game_touch_defaults", false)
+    var defaultsEnabled: Boolean
+        get() = enabled.state.value
+        set(value) {
+            enabled.set(value)
+            changed(null)
         }
+    val reportRates = client.reportRates.toList()
+    var revision by mutableIntStateOf(0)
+        private set
 
-    fun setScanRateHz(pkg: String, hz: Int) =
-        io.putPerApp(KEY_TOUCH_SCAN_RATE, pkg, hz.takeIf { it == 240 || it == 480 })
+    // Game defaults live in Pentas preferences; individual choices keep their existing per-app keys.
+    internal fun profile(pkg: String?): TouchProfile {
+        fun value(key: String) =
+            if (pkg == null) prefs.intState(key, -1).intValue else io.getPerAppInt(key, pkg, -1)
+        fun level(key: String, max: Int) = value(key).takeIf { it in 0..max }
+        val preset = if (pkg == null) prefs.stringState(STABLE, "").value else io.getPerAppString(STABLE, pkg, "")
+        return TouchProfile(
+            reportHz = value(RATE).takeIf { it in reportRates },
+            edge = level(EDGE, 3),
+            tolerance = level(TOLERANCE, 4),
+            aimSensitivity = level(AIM, 4),
+            tapStability = level(STABILITY, 4),
+            stable = preset.toBooleanStrictOrNull(),
+        )
+    }
 
-    fun stable(pkg: String) = io.getPerAppBoolean(KEY_TOUCH_STABLE, pkg, false)
-    fun setStable(pkg: String, v: Boolean) = io.putPerApp(KEY_TOUCH_STABLE, pkg, v)
+    internal fun defaults() = if (defaultsEnabled) profile(null) else TouchProfile()
 
-    fun edgeFilter(pkg: String) =
-        io.getPerAppInt(KEY_TOUCH_EDGE_FILTER_V2, pkg, 0).coerceIn(0, 3)
+    fun startSession(pkg: String) {
+        if (reportRates.isEmpty()) return
+        val resolved = profile(pkg).resolve(defaults())
+        client.update(
+            TouchRequest(
+                resolved.reportHz ?: -1, resolved.edge ?: -1, resolved.tolerance ?: -1,
+                resolved.aimSensitivity ?: -1, resolved.tapStability ?: -1,
+                when (resolved.stable) { true -> 1; false -> 3; null -> -1 },
+            ),
+        )
+    }
 
-    fun setEdgeFilter(pkg: String, level: Int) =
-        io.putPerApp(KEY_TOUCH_EDGE_FILTER_V2, pkg, level.coerceIn(0, 3))
+    fun stopSession() = client.close()
 
-    fun upThreshold(pkg: String): Int =
-        io.getPerAppInt(KEY_TOUCH_UP_THRESHOLD, pkg, DEFAULT_TUNE_LEVEL)
-            .coerceIn(MIN_TUNE_LEVEL, MAX_TUNE_LEVEL)
+    private fun changed(pkg: String?) {
+        revision++
+        val current = session.currentPackage ?: return
+        if (pkg == null || pkg == current) startSession(current)
+    }
 
-    fun setUpThreshold(pkg: String, level: Int) =
-        io.putPerApp(KEY_TOUCH_UP_THRESHOLD, pkg, level.coerceIn(MIN_TUNE_LEVEL, MAX_TUNE_LEVEL))
+    private fun set(key: String, pkg: String?, value: Int?) {
+        if (pkg == null) prefs.setInt(key, -1, value ?: -1) else io.putPerApp(key, pkg, value)
+        changed(pkg)
+    }
 
-    fun tolerance(pkg: String): Int =
-        io.getPerAppInt(KEY_TOUCH_TOLERANCE, pkg, DEFAULT_TUNE_LEVEL)
-            .coerceIn(MIN_TUNE_LEVEL, MAX_TUNE_LEVEL)
+    fun setStable(pkg: String?, stable: Boolean?) {
+        if (pkg == null) prefs.setString(STABLE, "", stable?.toString().orEmpty())
+        else io.putPerApp(STABLE, pkg, stable)
+        changed(pkg)
+    }
 
-    fun setTolerance(pkg: String, level: Int) =
-        io.putPerApp(KEY_TOUCH_TOLERANCE, pkg, level.coerceIn(MIN_TUNE_LEVEL, MAX_TUNE_LEVEL))
-
-    fun aimSensitivity(pkg: String): Int =
-        io.getPerAppInt(KEY_TOUCH_AIM_SENSITIVITY, pkg, DEFAULT_TUNE_LEVEL)
-            .coerceIn(MIN_TUNE_LEVEL, MAX_TUNE_LEVEL)
-
-    fun setAimSensitivity(pkg: String, level: Int) =
-        io.putPerApp(KEY_TOUCH_AIM_SENSITIVITY, pkg, level.coerceIn(MIN_TUNE_LEVEL, MAX_TUNE_LEVEL))
-
-    fun tapStability(pkg: String): Int =
-        io.getPerAppInt(KEY_TOUCH_TAP_STABILITY, pkg, DEFAULT_TUNE_LEVEL)
-            .coerceIn(MIN_TUNE_LEVEL, MAX_TUNE_LEVEL)
-
-    fun setTapStability(pkg: String, level: Int) =
-        io.putPerApp(KEY_TOUCH_TAP_STABILITY, pkg, level.coerceIn(MIN_TUNE_LEVEL, MAX_TUNE_LEVEL))
-
-    fun expertMode(pkg: String): Int =
-        io.getPerAppInt(KEY_TOUCH_EXPERT_MODE, pkg, DEFAULT_EXPERT_MODE)
-            .coerceIn(MIN_EXPERT_MODE, MAX_EXPERT_MODE)
-
-    fun setExpertMode(pkg: String, preset: Int) =
-        io.putPerApp(KEY_TOUCH_EXPERT_MODE, pkg, preset.coerceIn(MIN_EXPERT_MODE, MAX_EXPERT_MODE))
-
-    fun resetFineTuning(pkg: String) = listOf(
-        KEY_TOUCH_UP_THRESHOLD,
-        KEY_TOUCH_TOLERANCE,
-        KEY_TOUCH_AIM_SENSITIVITY,
-        KEY_TOUCH_TAP_STABILITY,
-        KEY_TOUCH_EXPERT_MODE,
-    ).forEach { io.putPerApp(it, pkg, null) }
+    fun setReportHz(pkg: String?, hz: Int?) = set(RATE, pkg, hz)
+    fun setEdgeFilter(pkg: String?, level: Int?) = set(EDGE, pkg, level)
+    fun setTolerance(pkg: String?, level: Int?) = set(TOLERANCE, pkg, level)
+    fun setAimSensitivity(pkg: String?, level: Int?) = set(AIM, pkg, level)
+    fun setTapStability(pkg: String?, level: Int?) = set(STABILITY, pkg, level)
 
     fun removeAll(pkg: String) {
-        resetFineTuning(pkg)
-        io.putPerApp(KEY_TOUCH_EDGE_FILTER_V2, pkg, null)
-        io.putPerApp(KEY_TOUCH_STABLE, pkg, null)
-        io.putPerApp(KEY_TOUCH_SCAN_RATE, pkg, null)
+        for (key in listOf(EDGE, STABLE, RATE, TOLERANCE, AIM, STABILITY)) {
+            io.putPerApp(key, pkg, null)
+        }
+        changed(pkg)
     }
 }

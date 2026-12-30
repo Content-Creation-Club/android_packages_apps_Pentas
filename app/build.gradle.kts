@@ -37,12 +37,13 @@ android {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "src/main/proguard-rules.pro"
             )
         }
     }
 
     buildFeatures {
+        aidl = true
         compose = true
         buildConfig = true
     }
@@ -54,12 +55,13 @@ android {
 
     sourceSets {
         named("main") {
-            aidl.srcDirs("src/main/java")
+            java.srcDir("src/main/window/freeform")
+            val charging = providers.gradleProperty("charging.dir").getOrElse("../charging")
+            java.srcDir(rootProject.file(charging).resolve("client"))
+            val touch = providers.gradleProperty("touchfeature.dir").getOrElse("../touchfeature")
+            java.srcDir(rootProject.file(touch).resolve("client"))
+            aidl.srcDir(rootProject.file(touch).resolve("client"))
         }
-    }
-
-    buildFeatures {
-        aidl = true
     }
 }
 
@@ -109,9 +111,6 @@ val sdkDir: File = when {
 val frameworkStubJar = sdkDir.resolve("stubs/framework.jar")
 check(frameworkStubJar.isFile) { "Missing ${frameworkStubJar.absolutePath} in Yasvara App SDK" }
 
-// PenguinOS ships neither Rekam nor pantaud, so only the libraries it has are linked. The
-// Pantau interface compiles from src/main/java/yasvara/pantau/IPantau.aidl instead of the
-// SDK's yasvara.pantau-java.jar, which would duplicate its classes.
 val pentasSdkJars = listOf(
     "libs/SettingsLibDisplayUtils.jar",
 ).map { sdkDir.resolve(it) }.filter { it.isFile }

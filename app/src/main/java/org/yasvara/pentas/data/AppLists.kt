@@ -4,91 +4,96 @@
  */
 package org.yasvara.pentas.data
 
+import android.app.GameManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.os.UserHandle
 import android.provider.Settings
+import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * The lists for the current user. Games live in PenguinOS's GameSpaceService lists
- * ([GameSpaceLists]), which decide when the sidebar opens; video apps keep Yasvara's key, which
- * only system_server's PentasService reads.
- */
+/** Per-user game preferences shared with the window manager and App Scheduling. */
 @Singleton
 class AppLists @Inject constructor(@ApplicationContext private val context: Context) {
     private val resolver = context.contentResolver
     private val pm = context.packageManager
+    // Android has one active mode per game. Serialize mode and custom scale read-modify-writes.
+    internal val gameModeDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val modeChanges = CoroutineScope(gameModeDispatcher)
 
     /** A launchable app as the list screen shows it. */
-    data class Row(val app: AppTraits, val label: String, val kind: AppKind)
+    data class Row(val app: AppTraits, val label: String, val isGame: Boolean)
 
-    fun state() = AppListState(
-        games = gameSpace().entries(),
-        videos = AppListCodec.parse(get(KEY_VIDEO_LIST)),
-        autoGames = autoGames,
-    )
+    fun state() = AppListState(gameSpace().entries(), autoGames)
 
     var autoGames: Boolean
-        get() = Settings.System.getIntForUser(resolver, KEY_AUTO_DETECT, 1, UserHandle.USER_CURRENT) != 0
+        get() = Settings.System.getInt(resolver, KEY_AUTO_DETECT, 1) != 0
         set(on) {
-            Settings.System.putIntForUser(resolver, KEY_AUTO_DETECT, if (on) 1 else 0, UserHandle.USER_CURRENT)
+            Settings.System.putInt(resolver, KEY_AUTO_DETECT, if (on) 1 else 0)
         }
 
-    fun kindOf(pkg: String): AppKind = info(pkg)?.let { state().kindOf(it.traits()) } ?: AppKind.NONE
+    fun isGame(pkg: String): Boolean = info(pkg)?.let { state().isGame(it.traits()) } == true
 
-    fun gameMode(pkg: String) =
-        GameSpaceCodec.parseGames(get(KEY_GAME_LIST))[pkg]?.takeIf { it in GameModes.ALL } ?: GameModes.STANDARD
+    private fun preference(pkg: String) = GameSpaceCodec.parseGames(get(KEY_GAME_LIST))[pkg]
+
+    fun gameMode(pkg: String) = preference(pkg)?.takeIf { it in GameModes.ALL } ?: GameModes.STANDARD
+
+    /** GameManager persists modes. A custom render scale owns its slot until explicitly reset. */
+    fun applyGameMode(pkg: String, previous: Int? = null) {
+        modeChanges.launch {
+            val preferred = preference(pkg)
+            if (preferred == null && previous == null) return@launch
+            val games = context.getSystemService(GameManager::class.java) ?: return@launch
+            try {
+                val info = games.getGameModeInfo(pkg) ?: return@launch
+                val mode = GameModes.platformMode(
+                    preferred, previous, info.activeGameMode, info.availableGameModes,
+                )
+                if (mode != null) games.setGameMode(pkg, mode)
+            } catch (e: RuntimeException) {
+                Log.w("Pentas", "Could not update Android game mode for $pkg", e)
+            }
+        }
+    }
 
     @Synchronized
     fun setGameMode(pkg: String, mode: Int) {
         val lists = gameSpace()
         val detected = pkg !in lists.games && autoGames && info(pkg)?.let { AppClassifier.isGame(it) } == true
-        putGameSpace(lists, lists.withMode(pkg, mode, detected))
+        putGameSpace(pkg, lists, lists.withMode(pkg, mode, detected))
     }
 
     @Synchronized
-    fun setKind(pkg: String, kind: AppKind) {
+    fun resetGameMode(pkg: String) {
+        val lists = gameSpace()
+        putGameSpace(pkg, lists, lists.withMode(pkg, GameModes.STANDARD))
+    }
+
+    @Synchronized
+    fun setGame(pkg: String, game: Boolean) {
         val app = info(pkg)?.traits() ?: return
-        val before = state()
-        val after = before.with(app, kind)
-        // Read again right before writing: GameListManager rewrites the list on installs.
         val lists = gameSpace()
-        putGameSpace(lists, lists.withGame(pkg, kind == AppKind.GAME, detected = app.game))
-        if (after.videos != before.videos) put(KEY_VIDEO_LIST, AppListCodec.format(after.videos))
-    }
-
-    /**
-     * Lists the installed games auto-detection picks, so the sidebar opens for them too.
-     * GameListManager only adds games installed while it runs, and only by category.
-     */
-    @Synchronized
-    private fun syncDetected(apps: List<ApplicationInfo>) {
-        if (!autoGames) return
-        val lists = gameSpace()
-        putGameSpace(lists, lists.withDetected(apps.filter { AppClassifier.isGame(it) }.map { it.packageName }))
+        putGameSpace(pkg, lists, lists.withGame(pkg, game, detected = app.game))
     }
 
     /** Every app with a launcher entry except Pentas, sorted by label. Blocking: call off main. */
-    fun rows(): List<Row> {
-        val apps = launchable()
-        syncDetected(apps)
-        val state = state()
-        return apps
-            .map { val app = it.traits(); Row(app, it.loadLabel(pm).toString(), state.kindOf(app)) }
+    fun rows(state: AppListState = state()): List<Row> =
+        launchable()
+            .map { val app = it.traits(); Row(app, it.loadLabel(pm).toString(), state.isGame(app)) }
             .sortedBy { it.label.lowercase() }
-    }
 
     /** Installed games with a launcher entry. Blocking: call off main. */
     fun games(): Map<String, Int> {
-        val apps = launchable()
-        syncDetected(apps)
-        val modes = GameSpaceCodec.parseGames(get(KEY_GAME_LIST))
-        return apps.mapNotNull { app ->
-            modes[app.packageName]?.let { app.packageName to it }
+        val lists = gameSpace()
+        val state = AppListState(lists.entries(), autoGames)
+        return launchable().mapNotNull { app ->
+            if (!state.isGame(app.traits())) return@mapNotNull null
+            app.packageName to (lists.games[app.packageName] ?: GameModes.STANDARD)
         }.toMap()
     }
 
@@ -105,27 +110,26 @@ class AppLists @Inject constructor(@ApplicationContext private val context: Cont
         denied = GameSpaceCodec.parseDenied(get(KEY_DENIED_LIST)),
     )
 
-    private fun putGameSpace(before: GameSpaceLists, after: GameSpaceLists) {
-        if (after.games != before.games) put(KEY_GAME_LIST, GameSpaceCodec.formatGames(after.games))
+    private fun putGameSpace(pkg: String, before: GameSpaceLists, after: GameSpaceLists) {
+        if (after.games != before.games && put(KEY_GAME_LIST, GameSpaceCodec.formatGames(after.games))) {
+            applyGameMode(pkg, before.games[pkg])
+        }
         if (after.denied != before.denied) put(KEY_DENIED_LIST, GameSpaceCodec.formatDenied(after.denied))
     }
 
     private fun info(pkg: String) = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
 
     private fun ApplicationInfo.traits() =
-        AppTraits(packageName, AppClassifier.isGame(this), AppClassifier.isVideo(this))
+        AppTraits(packageName, AppClassifier.isGame(this))
 
-    private fun get(key: String) = Settings.System.getStringForUser(resolver, key, UserHandle.USER_CURRENT)
+    private fun get(key: String) = Settings.System.getString(resolver, key)
 
-    private fun put(key: String, value: String) {
-        Settings.System.putStringForUser(resolver, key, value, UserHandle.USER_CURRENT)
-    }
+    private fun put(key: String, value: String) = Settings.System.putString(resolver, key, value)
 
     companion object {
-        /** GameSpaceService's keys (Settings.System), shared with PenguinOS's framework. */
+        /** Settings.System keys observed by PentasSessionBinder. */
         const val KEY_GAME_LIST = "gamespace_game_list"
         const val KEY_DENIED_LIST = "gamespace_denied_list"
         const val KEY_AUTO_DETECT = "gamespace_auto_game_detect"
-        const val KEY_VIDEO_LIST = "sidebar_video_list"
     }
 }

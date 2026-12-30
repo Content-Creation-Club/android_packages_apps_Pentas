@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,7 +31,6 @@ import kotlin.math.roundToInt
 import org.yasvara.pentas.R
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.TunerTab
-import org.yasvara.pentas.session.SidebarMode
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.PageHeader
 import org.yasvara.pentas.ui.kit.Segmented
@@ -42,12 +40,6 @@ import org.yasvara.pentas.ui.tuning.SoundEditor
 import org.yasvara.pentas.ui.tuning.TouchEditor
 
 private val GameTabOptions = TunerTab.entries.map { it.label to it }
-private val MediaTabOptions = listOf(
-    "Display" to TunerTab.GRAPHICS,
-    "Sound" to TunerTab.SOUND,
-)
-private val GameTabs = GameTabOptions.map { it.second }
-private val MediaTabs = MediaTabOptions.map { it.second }
 
 private val TabSlideSpec = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 620f)
 private val TabFadeIn = spring<Float>(dampingRatio = 1f, stiffness = 1600f)
@@ -56,17 +48,10 @@ private val TabSizeTransform = SizeTransform(clip = false)
 
 /** The tuner inside the sidebar: tabs on top, the shared per-game editors below. */
 @Composable
-fun Tuner(mode: Int) {
+fun Tuner() {
     val o = LocalOverlay.current
     val pkg = o.pkg ?: return
-    val game = mode == SidebarMode.MODE_GAME
-    val tabs = if (game) GameTabs else MediaTabs
-    val options = if (game) GameTabOptions else MediaTabOptions
     var tab by o.state.tunerTab
-    val activeTab = if (tab in tabs) tab else tabs.first()
-    LaunchedEffect(tabs, tab) {
-        if (tab !in tabs) tab = tabs.first()
-    }
     val onBack = remember(o) { { o.state.home() } }
     val onSelect = remember(o) {
         { next: TunerTab ->
@@ -77,12 +62,12 @@ fun Tuner(mode: Int) {
 
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(Kit.Gap)) {
         PageHeader("Tuner", onBack = onBack, back = R.drawable.sym_arrow_back)
-        Segmented(options, selected = activeTab, onSelect = onSelect)
+        Segmented(GameTabOptions, selected = tab, onSelect = onSelect)
         AnimatedContent(
-            targetState = activeTab,
+            targetState = tab,
             modifier = Modifier.fillMaxWidth().weight(1f),
             transitionSpec = {
-                val forward = tabs.indexOf(targetState) >= tabs.indexOf(initialState)
+                val forward = targetState >= initialState
                 val enter = slideInHorizontally(TabSlideSpec) { w ->
                     val dx = (w * 0.08f).roundToInt()
                     if (forward) dx else -dx
@@ -102,13 +87,13 @@ fun Tuner(mode: Int) {
             ) {
                 when (currentTab) {
                     TunerTab.MODE -> GameModeSelector()
-                    TunerTab.GRAPHICS -> GraphicsEditor(pkg, game)
+                    TunerTab.GRAPHICS -> GraphicsEditor(pkg)
                     TunerTab.TOUCH -> TouchEditor(
                         pkg,
                         pad = true,
                         onPadTouching = { padTouching = it },
                     )
-                    TunerTab.SOUND -> SoundEditor(pkg)
+                    TunerTab.SOUND -> SoundEditor()
                 }
             }
         }

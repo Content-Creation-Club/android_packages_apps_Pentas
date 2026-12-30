@@ -6,16 +6,7 @@ android_app {
     manifest: "AndroidManifest.xml",
     certificate: "platform",
     resource_dirs: ["res"],
-    // PenguinOS has no Yasvara platform modules, so the Nada client and the Pantau
-    // interface build from their in-tree copies (shared with the Gradle build).
-    srcs: [
-        "java/**/*.java",
-        "java/**/*.kt",
-        "java/**/*.aidl",
-    ],
-    aidl: {
-        local_include_dirs: ["java"],
-    },
+    srcs: ["java/**/*.kt", "window/freeform/ShortcutWindow.kt"],
     static_libs: [
         "androidx.core_core-ktx",
         "kotlin-stdlib",
@@ -31,6 +22,8 @@ android_app {
         "androidx.lifecycle_lifecycle-runtime-compose",
         "kotlinx-coroutines-core",
         "SettingsLibDisplayUtils",
+        "charging-client",
+        "touchfeature-client",
     ],
 
     kotlincflags: [
@@ -43,9 +36,10 @@ android_app {
         "dagger2-compiler",
     ],
 
+    optimize: { proguard_flags_files: ["proguard-rules.pro"] },
+
     required: [
         "privapp_whitelist_org.yasvara.pentas.xml",
-        "permissions_org.yasvara.pentas.xml",
         "preinstalled-packages-platform-pentas.xml",
     ],
 }
@@ -53,14 +47,6 @@ android_app {
 prebuilt_etc_xml {
     name: "privapp_whitelist_org.yasvara.pentas.xml",
     src: "privapp_whitelist_org.yasvara.pentas.xml",
-    system_ext_specific: true,
-    filename_from_src: true,
-    sub_dir: "permissions",
-}
-
-prebuilt_etc_xml {
-    name: "permissions_org.yasvara.pentas.xml",
-    src: "permissions_org.yasvara.pentas.xml",
     system_ext_specific: true,
     filename_from_src: true,
     sub_dir: "permissions",

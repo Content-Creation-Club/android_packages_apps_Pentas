@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -103,7 +102,6 @@ import kotlinx.coroutines.withContext
 import org.yasvara.pentas.R
 import org.yasvara.pentas.cache.AppIconCache
 import org.yasvara.pentas.cache.BannerBitmapCache
-import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.GameModes
@@ -112,7 +110,7 @@ import org.yasvara.pentas.data.banner.GameBannerRepository
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
 import org.yasvara.pentas.data.model.AppRef
 import org.yasvara.pentas.data.repo.InstalledAppsRepository
-import org.yasvara.pentas.session.SessionService
+import org.yasvara.pentas.session.ActiveSessionStore
 import org.yasvara.pentas.settings.fpsstats.FpsStatsActivity
 import org.yasvara.pentas.ui.kit.FloatingPillBar
 import org.yasvara.pentas.ui.kit.Glyph
@@ -145,6 +143,7 @@ class LibraryActivity : ComponentActivity() {
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface LibraryDeps {
+    fun session(): ActiveSessionStore
     fun appLists(): AppLists
     fun settings(): AppSettings
     fun apps(): InstalledAppsRepository
@@ -175,7 +174,7 @@ private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
     val pm = ctx.packageManager
     val perApp = deps.perApp()
     val icons = deps.icons()
-    val livePkg = Settings.System.getString(ctx.contentResolver, SessionService.KEY_SESSION_LIVE).orEmpty()
+    val livePkg = deps.session().currentPackage
     val latestFps = HashMap<String, Float>()
     for (session in deps.fpsStats().listSessions()) {
         if (session.fpsAvg > 0f && session.packageName !in latestFps) {
@@ -187,8 +186,12 @@ private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
         .mapNotNull { (pkg, mode) ->
             val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
             val name = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(pkg)
-            val scale = perApp.resolution(pkg)
-            val res = if (scale == "1.0") "Native 1.0×" else "${scale}×"
+            val state = perApp.resolutionState(pkg)
+            val res = when {
+                !state.available -> "—"
+                state.scale == 1f -> "Default"
+                else -> "${state.scale}×"
+            }
             GameEntry(
                 packageName = pkg,
                 label = name,
@@ -1228,7 +1231,7 @@ private fun AddGameSheet(deps: LibraryDeps, existing: Set<String>, onDone: () ->
                         Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 haptics.play(HapticToken.SuccessCelebration)
-                                deps.appLists().setKind(app.packageName, AppKind.GAME)
+                                deps.appLists().setGame(app.packageName, true)
                                 onDone()
                             }
                             .padding(horizontal = 8.dp),

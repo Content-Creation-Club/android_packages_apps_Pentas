@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 YorokobiMaster; SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="game_touch_defaults">Game touch defaults</string>
+    <string name="game_touch_summary">Touch Lab and settings shared by games</string>
+    <string name="game_touch">Use game defaults</string>
+    <string name="game_touch_scope">These settings apply during play. Individual game settings take priority and still work when this is off.</string>
+    <string name="touch_lab_summary">Jitter, linearity, stalls and 18×39 edge coverage</string>
+    <string name="touch_report_rate">Touch report rate</string>
+    <string name="touch_system">System default</string>
+    <string name="touch_requested">Requested %1$d Hz</string>
+    <string name="touch_auto">Auto</string>
+    <string name="touch_default">Default</string>
+    <string name="touch_edge">Edge rejection</string>
+    <string name="touch_off">Off</string>
+    <string name="touch_low">Low</string>
+    <string name="touch_mid">Mid</string>
+    <string name="touch_high">High</string>
+    <string name="touch_response">Touch response</string>
+    <string name="touch_fast">Fast</string>
+    <string name="touch_stable">Stable</string>
+    <string name="touch_manual">Manual</string>
+    <string name="touch_manual_hint">Adjust jitter tolerance or aim to replace the default preset for this game.</string>
+    <string name="touch_tolerance">Jitter tolerance</string>
+    <string name="touch_aim">Aim sensitivity</string>
+    <string name="touch_stability">Tap stability</string>
+    <string name="touch_reset">Reset</string>
+</resources>

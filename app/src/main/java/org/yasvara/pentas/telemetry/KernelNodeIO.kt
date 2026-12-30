@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
-import java.io.File
 import java.io.FileDescriptor
 import java.util.concurrent.ConcurrentHashMap
 
@@ -57,8 +56,6 @@ internal object KernelNodeIO {
     /** Nodes that already logged a failure — avoids logspam on absent hardware. */
     private val warned = ConcurrentHashMap.newKeySet<String>()
 
-    fun exists(path: String): Boolean = File(path).exists()
-
     /**
      * Read the node content as a trimmed string, or null on failure.
      * Zero allocation beyond the returned String.
@@ -84,9 +81,6 @@ internal object KernelNodeIO {
 
     /** Read the node as a Long (handles trailing newline/whitespace). */
     fun readLong(path: String): Long? = read(path)?.toLongOrNull()
-
-    /** Read the node as an Int. */
-    fun readInt(path: String): Int? = read(path)?.toIntOrNull()
 
     /**
      * Read a space/newline separated list of Longs (e.g. scaling_available_frequencies,

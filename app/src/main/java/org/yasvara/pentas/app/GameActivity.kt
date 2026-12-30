@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,11 +58,11 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.yasvara.pentas.R
 import org.yasvara.pentas.cache.AppIconCache
 import org.yasvara.pentas.cache.BannerBitmapCache
-import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.GameModes
@@ -74,6 +75,7 @@ import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.Sym
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.theme.PentasTheme
+import org.yasvara.pentas.ui.tuning.GameBypass
 import org.yasvara.pentas.ui.tuning.GraphicsEditor
 import org.yasvara.pentas.ui.tuning.LocalTunerPreview
 import org.yasvara.pentas.ui.tuning.SoundEditor
@@ -123,7 +125,7 @@ private enum class Part(val title: String) {
 private fun GameScreen(pkg: String, revision: Int, finish: () -> Unit) {
     val ctx = LocalContext.current
     val deps = remember { EntryPointAccessors.fromApplication(ctx.applicationContext, GameDeps::class.java) }
-    val listed = remember(pkg, revision) { deps.appLists().kindOf(pkg) == AppKind.GAME }
+    val listed = remember(pkg, revision) { deps.appLists().isGame(pkg) }
     var part by remember { mutableStateOf<Part?>(null) }
     val preview = remember { TunerPreviewController() }
     LaunchedEffect(part) { preview.dismiss() }
@@ -137,7 +139,7 @@ private fun GameScreen(pkg: String, revision: Int, finish: () -> Unit) {
                     when (p) {
                         Part.GRAPHICS -> GraphicsEditor(pkg, game = listed)
                         Part.TOUCH -> TouchEditor(pkg, pad = false)
-                        Part.SOUND -> SoundEditor(pkg)
+                        Part.SOUND -> SoundEditor()
                     }
                 }
             }
@@ -174,10 +176,23 @@ private fun Overview(
     }
     val banner = rememberGameBanner(pkg, deps.banners(), deps.bitmaps(), deps.settings(), reqW = 960)
     val perApp = deps.perApp()
+    val scope = rememberCoroutineScope()
+    fun reset(remove: Boolean) {
+        scope.launch {
+            if (remove) deps.appLists().setGame(pkg, false)
+            perApp.removeAllForPackage(pkg)
+            if (remove) finish() else rev++
+        }
+    }
+
     val resLabel = if (listed) {
         produceState<String?>(null, pkg, revision, rev) {
-            val scale = withContext(Dispatchers.IO) { perApp.resolution(pkg) }
-            value = if (scale == "1.0") "Native" else "${scale}×"
+            val state = withContext(Dispatchers.IO) { perApp.resolutionState(pkg) }
+            value = when {
+                !state.available -> null
+                state.scale == 1f -> "Default"
+                else -> "${state.scale}×"
+            }
         }.value
     } else null
 
@@ -280,6 +295,7 @@ private fun Overview(
                     rev++
                 },
             )
+            GameBypass(perApp, pkg)
         }
         val rows = listOfNotNull(
             Triple(Part.GRAPHICS, Sym.AspectRatio, resLabel),
@@ -299,8 +315,7 @@ private fun Overview(
                     .background(cs.surfaceContainerHigh)
                     .clickable(role = Role.Button) {
                         haptics.play(HapticToken.WarningAlert)
-                        perApp.removeAllForPackage(pkg)
-                        rev++
+                        reset(remove = false)
                     }
                     .padding(horizontal = 18.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -318,9 +333,7 @@ private fun Overview(
                         .background(cs.errorContainer)
                         .clickable(role = Role.Button) {
                             haptics.play(HapticToken.WarningAlert)
-                            deps.appLists().setKind(pkg, AppKind.NONE)
-                            perApp.removeAllForPackage(pkg)
-                            finish()
+                            reset(remove = true)
                         }
                         .padding(horizontal = 18.dp, vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically,

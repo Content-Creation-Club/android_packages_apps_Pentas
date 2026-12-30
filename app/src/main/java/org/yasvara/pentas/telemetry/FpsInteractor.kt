@@ -4,8 +4,6 @@
  */
 package org.yasvara.pentas.telemetry
 
-import android.app.ActivityTaskManager
-import android.app.WindowConfiguration
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Handler
@@ -14,12 +12,14 @@ import android.os.SystemClock
 import android.view.Display
 import android.view.WindowManager
 import android.window.TaskFpsCallback
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import org.yasvara.pentas.session.ActiveSessionStore
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
@@ -27,30 +27,17 @@ import kotlin.math.roundToInt
 /** The panel's active refresh rate and the distinct rates its modes offer, ascending (Hz). */
 data class PanelRates(val hz: Int, val ladder: List<Int>)
 
-/**
- * Focused task's frame rate — strict **single source of truth**:
- *
- * - On ROMs with native Rust `pantaud` (`/system_ext/bin/pantaud`), mirrors `pantaud`'s sealed
- *   shared-memory SF FPS ring exclusively (**zero** duplicate `TaskFpsCallback` listeners!).
- * - Falls back to `TaskFpsCallback` ONLY when `pantaud` is absent.
- */
 @Singleton
 class FpsInteractor @Inject constructor(
-    context: Context,
-    private val bus: TelemetryBus,
+    @ApplicationContext context: Context,
+    private val session: ActiveSessionStore,
 ) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private val dm = context.getSystemService(DisplayManager::class.java)
     private val buffer = ArrayDeque<Float>(HISTORY)
     private val _history = MutableStateFlow<List<Float>>(emptyList())
 
-    /**
-     * Last [HISTORY] samples, newest last.
-     * When native `pantaud` is installed, exposes `bus.fpsHistory` directly with zero background
-     * coroutine and zero duplicate StateFlow allocations.
-     */
-    val realFpsHistory: StateFlow<List<Float>>
-        get() = if (bus.isNativeDaemonInstalled) bus.fpsHistory else _history
+    val realFpsHistory: StateFlow<List<Float>> = _history
 
     /** The default display's rates now; the user's display setting decides them. */
     fun panelRates(): PanelRates {
@@ -77,15 +64,13 @@ class FpsInteractor @Inject constructor(
         awaitClose { dm.unregisterDisplayListener(listener) }
     }.distinctUntilChanged()
 
-    private var lastFallbackEmitMs = 0L
+    private var lastEmitMs = 0L
 
-    // Fallback-only callback (NEVER registered when `pantaud` is installed).
     private val callback = object : TaskFpsCallback() {
         override fun onFpsReported(fps: Float) {
-            if (bus.isNativeDaemonInstalled) return
             val now = SystemClock.uptimeMillis()
-            if (lastFallbackEmitMs != 0L && now - lastFallbackEmitMs < 500L) return
-            lastFallbackEmitMs = now
+            if (lastEmitMs != 0L && now - lastEmitMs < 500L) return
+            lastEmitMs = now
             synchronized(buffer) {
                 val smooth = (buffer.lastOrNull() ?: fps) * 0.5f + fps * 0.5f
                 if (buffer.size >= HISTORY) buffer.removeFirst()
@@ -98,42 +83,14 @@ class FpsInteractor @Inject constructor(
     @Volatile private var taskId = -1
     private var users = 0
 
-    private fun activeFullscreenTask(): ActivityTaskManager.RootTaskInfo? {
-        val atm = ActivityTaskManager.getService()
-        val focused = runCatching { atm.focusedRootTaskInfo }.getOrNull() ?: return null
-        val mode = focused.windowingMode
-        if (mode != WindowConfiguration.WINDOWING_MODE_FREEFORM &&
-            mode != WindowConfiguration.WINDOWING_MODE_PINNED
-        ) {
-            return focused
-        }
-        val all = runCatching { atm.getAllRootTaskInfosOnDisplay(focused.displayId) }.getOrNull()
-        return all?.firstOrNull {
-            it.visible && it.windowingMode == WindowConfiguration.WINDOWING_MODE_FULLSCREEN
-        } ?: focused
-    }
-
     /** Reference-counted: the panel, the widgets and stats recording each hold one. */
     @Synchronized
     fun start() {
         users++
-        val topTask = activeFullscreenTask()
-        val id = topTask?.taskId ?: return
-
-        if (bus.isNativeDaemonInstalled) {
-            // Strictly single FPS source (`pantaud` SfFpsTracker): never register a second
-            // TaskFpsCallback listener! Only verify pantaud tracks the live fullscreen taskId.
-            if (bus.nativeFpsTaskId != id) {
-                val uid = topTask.topActivityInfo?.applicationInfo?.uid ?: 0
-                bus.syncGameTask(id, uid)
-            }
-            return
-        }
-
-        // Fallback when pantaud binary is absent.
+        val id = runCatching { session.visibleTask()?.taskId }.getOrNull() ?: return
         if (id == taskId) return
         if (taskId >= 0) runCatching { wm.unregisterTaskFpsCallback(callback) }
-        lastFallbackEmitMs = 0L
+        lastEmitMs = 0L
         taskId = if (runCatching { wm.registerTaskFpsCallback(id, Runnable::run, callback) }.isSuccess) id else -1
     }
 
@@ -150,9 +107,8 @@ class FpsInteractor @Inject constructor(
     fun reset() {
         users = 1
         dispose()
-        lastFallbackEmitMs = 0L
+        lastEmitMs = 0L
         synchronized(buffer) { buffer.clear() }
-        bus.clearFpsHistory()
         _history.value = emptyList()
     }
 

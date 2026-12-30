@@ -13,7 +13,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -40,7 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,7 +61,6 @@ import org.yasvara.pentas.ui.kit.moved
 import org.yasvara.pentas.ui.kit.num
 import org.yasvara.pentas.ui.kit.rememberLinearReorderState
 import kotlin.math.abs
-import org.yasvara.pentas.device.PlatformSupport
 
 /** mm:ss, or h:mm:ss past an hour. */
 internal fun clock(ms: Long): String {
@@ -71,7 +68,7 @@ internal fun clock(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60)
 }
 
-/** The 52 dp rail beside the panel: session time, ping, record, window, app shortcuts. */
+/** The 52 dp rail beside the panel: session time, record, window, app shortcuts. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Rail(close: () -> Unit) {
@@ -96,7 +93,6 @@ fun Rail(close: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(clock(now - o.session.startElapsedMs), style = num(12.sp, 560), color = cs.onSurface)
-        Ping()
         Box(Modifier.width(22.dp).height(1.dp).background(cs.outlineVariant))
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(
@@ -125,9 +121,8 @@ fun Rail(close: () -> Unit) {
             }
         }
         if (recording && since > 0) RoundButton(R.drawable.sym_stop, "Stop recording", { o.record.stop() }, size = 40.dp)
-        val ctx = LocalContext.current
-        val freeform = remember { PlatformSupport.freeform(ctx) }
-        if (freeform) RoundButton(R.drawable.sym_picture_in_picture, "Open an app in a window", {
+        if (!o.state.showAppShortcuts.value) return@Column
+        RoundButton(R.drawable.sym_picture_in_picture, "Open an app in a window", {
             o.state.appsPin.value = false; o.state.open(Page.APPS)
         }, size = 40.dp)
         ShortcutColumn(Modifier.weight(1f), close)
@@ -138,50 +133,22 @@ fun Rail(close: () -> Unit) {
 }
 
 @Composable
-private fun Ping() {
-    val o = LocalOverlay.current
-    val cs = MaterialTheme.colorScheme
-    val haptics = LocalPentasHaptics.current
-    val net by o.network.snapshot.collectAsState()
-    val ms = net.rttMs
-    val bars = when { ms <= 0 -> 0; ms < 60 -> 3; ms < 120 -> 2; else -> 1 }
-    Column(
-        Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-            haptics.play(HapticToken.TapLight)
-            o.state.open(Page.PING)
-        }.padding(2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
-            listOf(4, 7, 11).forEachIndexed { i, h ->
-                Box(
-                    Modifier.size(4.dp, h.dp).clip(RoundedCornerShape(1.5.dp))
-                        .background(if (i < bars) (if (bars == 1) cs.error else cs.primary) else cs.outlineVariant)
-                )
-            }
-        }
-        Text(if (ms > 0) "$ms ms" else "—", style = label(10.sp), color = cs.onSurfaceVariant)
-    }
-}
-
-@Composable
 private fun ShortcutColumn(modifier: Modifier, close: () -> Unit) {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
     val haptics = LocalPentasHaptics.current
-    val mode = o.session.mode
+    val pkg = o.pkg
     val panelOpen by o.widgets.panelOpen
     val shortcutsRev by o.shortcuts.revision.collectAsState()
-    val last = remember { o.shortcuts.lastRail(mode, o.pkg) }
+    val last = remember(pkg) { o.shortcuts.lastRail(pkg) }
     var topRecent by remember { mutableStateOf(last.recent) }
     var pinned by remember { mutableStateOf(last.pinned) }
     var overflow by remember { mutableStateOf(last.overflow) }
-    var rev by remember { mutableLongStateOf(0) }
     var loadedOnce by remember { mutableStateOf(false) }
 
-    LaunchedEffect(panelOpen, shortcutsRev, rev, mode, o.pkg) {
+    LaunchedEffect(panelOpen, shortcutsRev, pkg) {
         if (!panelOpen && loadedOnce) return@LaunchedEffect
-        val loaded = o.shortcuts.loadRail(mode, o.pkg, topRecent = TOP_RECENT, slots = SHORTCUTS)
+        val loaded = o.shortcuts.loadRail(pkg)
         topRecent = loaded.recent
         pinned = loaded.pinned
         overflow = loaded.overflow
@@ -233,12 +200,9 @@ private fun ShortcutColumn(modifier: Modifier, close: () -> Unit) {
                             ids = pinnedIds,
                             shape = CircleShape,
                             onSwap = { from, to -> pinned = pinned.moved(from, to) },
-                            onCommit = { o.shortcuts.reorderPinned(mode, pinned.map { it.packageName }) },
+                            onCommit = { o.shortcuts.reorderPinned(pinned.map { it.packageName }) },
                             crossAxisThreshold = UNPIN_DRAG_DP,
-                            onCrossAxisDrop = {
-                                o.shortcuts.unpin(mode, app.packageName)
-                                rev++
-                            },
+                            onCrossAxisDrop = { o.shortcuts.unpin(app.packageName) },
                             floatScale = 1.14f,
                             floatElevation = 12.dp,
                         )
@@ -252,9 +216,7 @@ private fun ShortcutColumn(modifier: Modifier, close: () -> Unit) {
                         )
                         .clickable {
                             haptics.play(HapticToken.TapLight)
-                            o.shortcuts.recordLaunch(app.packageName)
-                            openInWindow(view.context, app.packageName, iconBounds)
-                            close()
+                            o.shortcuts.openInWindow(view.context, app.packageName, iconBounds, close)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -297,9 +259,7 @@ private fun StaticShortcutIcon(app: AppRef, showRecentDot: Boolean, close: () ->
                 .clip(CircleShape)
                 .clickable {
                     haptics.play(HapticToken.TapLight)
-                    o.shortcuts.recordLaunch(app.packageName)
-                    openInWindow(view.context, app.packageName, iconBounds)
-                    close()
+                    o.shortcuts.openInWindow(view.context, app.packageName, iconBounds, close)
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -320,6 +280,4 @@ private fun StaticShortcutIcon(app: AppRef, showRecentDot: Boolean, close: () ->
     }
 }
 
-private const val TOP_RECENT = 2
-private const val SHORTCUTS = 20
 private val UNPIN_DRAG_DP = 38.dp

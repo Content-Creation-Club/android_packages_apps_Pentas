@@ -90,7 +90,7 @@ private data class ThemeCardMeta(
 private val BUILTIN_THEMES = listOf(
     ThemeCardMeta("yasvara", "Yasvara M3E", "Default", "320dp panel + 52dp rail, 4 live tiles, Material 3 Expressive.", Color(0xFF7DD3FC), R.drawable.ic_brand_yasvara),
     ThemeCardMeta("hyperos", "HyperOS Game Turbo", "1:1 Security V8", "Detached app dock, cyber-notch glow, neon FPS dial, 50-tick CPU/GPU bars & bare duotone grid.", Color(0xFF3482FF), R.drawable.ic_brand_hyperos),
-    ThemeCardMeta("coloros", "ColorOS HyperBoost", "1:1 ColorOS 16", "Detached 60dp nav capsule, dual FPS & Ping dials, 3-mode HyperBoost pill & 3-col inverted tiles.", Color(0xFF64BD0B), R.drawable.ic_brand_coloros),
+    ThemeCardMeta("coloros", "ColorOS HyperBoost", "1:1 ColorOS 16", "Detached 60dp nav capsule, dual FPS & CPU dials, 3-mode HyperBoost pill & 3-col inverted tiles.", Color(0xFF64BD0B), R.drawable.ic_brand_coloros),
     ThemeCardMeta("rog", "ROG Game Genie", "1:1 Cockpit", "Fighter cockpit HUD, expandable Mode/Info deck, hex sliders, 6-seg CPU/GPU bars & 3x2 wings.", Color(0xFFFF0029), R.drawable.ic_brand_rog),
     ThemeCardMeta("vivo", "Vivo Game Cube", "1:1 Ultra Mode", "Two-card 62dp dock + 250dp panel, dual morphing CPU/GPU rings, ModeShiftBar & 3-col 46dp grid.", Color(0xFFFFCF44), R.drawable.ic_brand_vivo),
 )
@@ -445,7 +445,7 @@ private fun GamebarLivePreviewFrame(
                                 Text(
                                     when (themeId) {
                                         "hyperos" -> "Neon Dial · Wild Boost"
-                                        "coloros" -> "FPS · Ping · Pro Gamer"
+                                        "coloros" -> "FPS · CPU · Pro Gamer"
                                         "vivo" -> "Dual Rings · Monster"
                                         else -> "FPS · CPU · GPU · RAM"
                                     },

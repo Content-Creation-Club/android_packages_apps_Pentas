@@ -112,9 +112,10 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
     override fun preferredHeightDp(isLandscape: Boolean): Int = if (isLandscape) 368 else 488
 
     @Composable
-    override fun Render(mode: Int, onLeft: Boolean, close: () -> Unit) {
+    override fun Render(onLeft: Boolean, close: () -> Unit) {
         val o = LocalOverlay.current
         val ctx = LocalContext.current
+        val showDock by o.state.showAppShortcuts
         val haptic = LocalHapticFeedback.current
         val cfg = LocalConfiguration.current
         val isLand = cfg.screenWidthDp > cfg.screenHeightDp
@@ -405,13 +406,13 @@ class HyperOsTheme @Inject constructor() : GamebarTheme {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onLeft) {
-                dock()
+                if (showDock) dock()
                 mainPanel()
                 brightnessPillar()
             } else {
                 brightnessPillar()
                 mainPanel()
-                dock()
+                if (showDock) dock()
             }
         }
     }
@@ -489,7 +490,7 @@ private fun HyperOsPerformanceCard(
     val o = LocalOverlay.current
     val snap by o.bus.snapshot.collectAsState()
     val fpsHistory by o.fps.realFpsHistory.collectAsState()
-    val liveFps = (fpsHistory.lastOrNull() ?: 60f).roundToInt()
+    val liveFps = fpsHistory.lastOrNull()?.roundToInt()
     val cpuPct = snap.cpuUsageTotal
     val gpuPct = snap.gpuUsage
     val batteryPct = snap.batteryCapacity
@@ -647,7 +648,7 @@ private fun HyperOsPerformanceCard(
                 if (!isLand) {
                     Text("Frame rate", style = label(7.5.sp, 500), color = Color(0xFFD8D3D5))
                 }
-                Text("$liveFps", style = num(22.sp, 800), color = Color.White)
+                Text(liveFps?.toString() ?: "--", style = num(22.sp, 800), color = Color.White)
                 Text("FPS", style = label(7.sp, 700), color = dialAccent)
             }
 

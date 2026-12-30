@@ -4,50 +4,21 @@
  */
 package org.yasvara.pentas.audio
 
-import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.mutableStateOf
-import java.util.concurrent.Executors
+import android.content.Context
+import android.content.Intent
+import android.media.audiofx.AudioEffect
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Observable Dolby state of the playing device, shared by every surface that shows it. */
+/** Lunaris owns the device's profile IDs, per-app choices and audio effect. */
 @Singleton
-class DolbyController @Inject constructor() {
-    data class Snapshot(val available: Boolean, val enabled: Boolean, val profile: Int)
+class DolbyController @Inject constructor(@ApplicationContext private val context: Context) {
+    private val panel = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+        .setPackage("org.lunaris.dolby")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    private val io = Executors.newSingleThreadExecutor()
-    private val _state = mutableStateOf(
-        Snapshot(
-            available = DolbyBridge.isAvailable(),
-            enabled = DolbyBridge.isEnabled(),
-            profile = DolbyBridge.currentProfile(),
-        )
-    )
+    val isAvailable: Boolean get() = panel.resolveActivity(context.packageManager) != null
 
-    /** Read this in a composition to subscribe; read [isAvailable] elsewhere. */
-    val state: Snapshot get() = _state.value
-    val isAvailable: Boolean get() = _state.value.available
-    val enabledState: State<Boolean> = derivedStateOf { _state.value.enabled }
-
-    /** Settings and the output device change it behind our back; call when a surface opens. */
-    fun refresh() {
-        io.execute {
-            _state.value = _state.value.copy(
-                enabled = DolbyBridge.isEnabled(),
-                profile = DolbyBridge.currentProfile(),
-            )
-        }
-    }
-
-    fun setEnabled(enabled: Boolean) {
-        _state.value = _state.value.copy(enabled = enabled)
-        io.execute { DolbyBridge.setEnabled(enabled) }
-    }
-
-    /** Selecting a profile also turns Dolby on. */
-    fun setProfile(profile: Int) {
-        _state.value = _state.value.copy(enabled = true, profile = profile)
-        io.execute { DolbyBridge.setProfile(profile) }
-    }
+    fun open() = context.startActivity(panel)
 }

@@ -11,7 +11,6 @@ import android.content.Context
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
@@ -28,10 +27,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,12 +53,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.yasvara.pentas.overlay.capture.GameScreenshotUtil
 import org.yasvara.pentas.overlay.capture.ScreenshotUtil
+import org.yasvara.pentas.overlay.dock.canOpenInWindow
 import org.yasvara.pentas.overlay.handle.HandleQuickAction
+import org.yasvara.pentas.overlay.handle.HandleStyle
 import org.yasvara.pentas.overlay.handle.HandleTelemetry
 import org.yasvara.pentas.overlay.handle.HandleVisual
 import org.yasvara.pentas.overlay.handle.rememberHandleConfig
 import org.yasvara.pentas.overlay.theme.OverlayAnchor
-import org.yasvara.pentas.session.SidebarMode
 import org.yasvara.pentas.data.GameModes
 import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
@@ -119,7 +119,6 @@ class Sidebar @Inject constructor(
     private val panelOpen = mutableStateOf(false)
     private val closing = mutableStateOf(false)
     private var ignoreOutsideUntilMs = 0L
-    private var mode by mutableIntStateOf(SidebarMode.MODE_NONE)
     private var pkg: String? = null
 
     private val goIdle = Runnable { idle.value = true }
@@ -130,13 +129,12 @@ class Sidebar @Inject constructor(
         }
     }
 
-    fun start(packageName: String, sessionMode: Int) {
+    fun start(packageName: String) {
         destroyPanel()
         snapAnimator?.cancel(); snapAnimator = null
         scope?.cancel(); scope = null
         main.removeCallbacks(prewarmPanel)
         pkg = packageName
-        mode = sessionMode
         state.reset()
         onLeft.value = settings.x < 0
         handleParams.y = settings.y.coerceIn(0, maxHandleY())
@@ -150,25 +148,13 @@ class Sidebar @Inject constructor(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { s ->
             s.launch { snapshotFlow { settings.stayAwakeState.value }.collect(::keepScreenOn) }
             s.launch { snapshotFlow { settings.lockBottomGestureState.value }.collect(::applyGestureLock) }
-            // So the first opening has its apps too.
-            s.launch { overlay.shortcuts.loadRail(sessionMode, packageName) }
+            s.launch(Dispatchers.IO) {
+                if (canOpenInWindow(context)) overlay.shortcuts.loadRail(packageName)
+            }
         }
         scheduleIdle()
         main.postDelayed(prewarmPanel, PREWARM_DELAY_MS)
         GameScreenshotUtil.registerOverlay(hide = { setVisible(false) }, show = { setVisible(true) })
-    }
-
-    private fun refreshGameMode() {
-        if (mode != SidebarMode.MODE_GAME) return
-        val game = pkg ?: return
-        state.gameMode.intValue = overlay.perApp.gameMode(game)
-    }
-
-    fun modeChanged(sessionMode: Int) {
-        mode = sessionMode
-        refreshGameMode()
-        state.home()
-        applyGestureLock(settings.lockBottomGesture)
     }
 
     fun end() {
@@ -180,7 +166,6 @@ class Sidebar @Inject constructor(
         scope?.cancel(); scope = null
         applyGestureLock(false)
         pkg = null
-        mode = SidebarMode.MODE_NONE
     }
 
     fun onConfigurationChanged() {
@@ -271,7 +256,6 @@ class Sidebar @Inject constructor(
             HandleQuickAction.NONE -> Unit
             HandleQuickAction.SCREENSHOT -> ScreenshotUtil.takeScreenshot(context)
             HandleQuickAction.NEXT_GAME_MODE -> {
-                if (mode != SidebarMode.MODE_GAME) return
                 val game = pkg ?: return
                 val choices = GameModes.ALL
                 val current = overlay.perApp.gameMode(game)
@@ -291,11 +275,11 @@ class Sidebar @Inject constructor(
      * Session teardown clears it without changing the saved preference.
      */
     private fun applyGestureLock(locked: Boolean) {
-        val enabled = locked && pkg != null && mode == SidebarMode.MODE_GAME
+        val enabled = locked && pkg != null
         state.gestureLock.value = enabled
         runCatching {
             Settings.Secure.putIntForUser(
-                context.contentResolver, KEY_GESTURE_LOCK, if (enabled) 1 else 0, UserHandle.USER_CURRENT,
+                context.contentResolver, KEY_GESTURE_LOCK, if (enabled) 1 else 0, UserHandle.myUserId(),
             )
         }
     }
@@ -319,10 +303,20 @@ class Sidebar @Inject constructor(
         val floating by handleFloating
         val config = rememberHandleConfig(settings)
         val telemetry = if (config.style.category == "Telemetry") {
+            val needsFps = config.style == HandleStyle.FPS_BADGE || config.style == HandleStyle.MINI_ISLAND
+            val needsBus = config.style != HandleStyle.FPS_BADGE
+            DisposableEffect(needsFps, needsBus) {
+                if (needsBus) overlay.bus.start()
+                if (needsFps) overlay.fps.start()
+                onDispose {
+                    if (needsFps) overlay.fps.dispose()
+                    if (needsBus) overlay.bus.stop()
+                }
+            }
             val snap by overlay.bus.snapshot.collectAsState()
             val fpsList by overlay.fps.realFpsHistory.collectAsState()
             HandleTelemetry(
-                fps = (fpsList.lastOrNull() ?: 60f).roundToInt(),
+                fps = fpsList.lastOrNull()?.roundToInt(),
                 tempC = snap.cpuTempC,
                 batteryPct = snap.batteryCapacity,
             )
@@ -525,15 +519,16 @@ class Sidebar @Inject constructor(
 
     private fun showPanel() {
         if (panelOpen.value) return
+        val game = pkg ?: return
         main.removeCallbacks(prewarmPanel)
         main.removeCallbacks(forceRemove)
         main.removeCallbacks(goIdle)
         closing.value = false
-        refreshGameMode()
+        state.gameMode.intValue = overlay.perApp.gameMode(game)
+        state.showAppShortcuts.value = canOpenInWindow(context)
         state.home()
         ignoreOutsideUntilMs = SystemClock.uptimeMillis() + 350L
         panelOpen.value = true
-        Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
         val attached = ensurePanelAttached(visible = true)
         if (attached == null) {
             panelOpen.value = false
@@ -586,7 +581,6 @@ class Sidebar @Inject constructor(
         state.reset()
         overlay.widgets.editing.value = false
         overlay.widgets.panelOpen.value = false
-        if (mode != SidebarMode.MODE_GAME) Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
         if (pkg != null) { handle?.visibility = View.VISIBLE; scheduleIdle() }
         // A widget turned on meanwhile is above the panel now: add the panel again, on top.
         if (panel != null && overlay.widgets.attachments != widgetsBelowPanel) {
@@ -612,7 +606,6 @@ class Sidebar @Inject constructor(
         state.reset()
         overlay.widgets.editing.value = false
         overlay.widgets.panelOpen.value = false
-        if (mode != SidebarMode.MODE_GAME) Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
         if (pkg != null) { handle?.visibility = View.VISIBLE; scheduleIdle() }
     }
 
@@ -665,11 +658,10 @@ class Sidebar @Inject constructor(
         val metric by state.metric
         val np by overlay.media.now
         val themeId by settings.themeIdState
-        val activeThemeId = if (mode == SidebarMode.MODE_GAME) themeId else "yasvara"
-        val activeTheme = remember(activeThemeId) { overlay.themes.find(activeThemeId) }
+        val activeTheme = remember(themeId) { overlay.themes.find(themeId) }
         val isBottomCockpit = activeTheme.anchor == OverlayAnchor.BOTTOM_CENTER && page == Page.HOME
 
-        LaunchedEffect(activeThemeId) {
+        LaunchedEffect(themeId) {
             ignoreOutsideUntilMs = SystemClock.uptimeMillis() + 350L
             closing.value = false
         }
@@ -710,7 +702,7 @@ class Sidebar @Inject constructor(
         val cfg = LocalConfiguration.current
         val isLand = cfg.screenWidthDp > cfg.screenHeightDp
         val maxScreenH = (cfg.screenHeightDp - 16).coerceAtLeast(260)
-        val compactHome = activeTheme.id == "yasvara" && page == Page.HOME && metric == null && mode == SidebarMode.MODE_GAME && np == null
+        val compactHome = activeTheme.id == "yasvara" && page == Page.HOME && metric == null && np == null
         val oemPreferredH = if (page == Page.HOME) activeTheme.preferredHeightDp(isLand) else null
         val desiredHeightDp = oemPreferredH ?: if (compactHome) COMPACT_HOME_DP else FULL_PANEL_DP
         val targetHeight = maxScreenH.coerceAtMost(desiredHeightDp).dp
@@ -730,10 +722,9 @@ class Sidebar @Inject constructor(
             },
         ) {
             if (page == Page.HOME) {
-                activeTheme.Render(mode = mode, onLeft = left, close = ::close)
+                activeTheme.Render(onLeft = left, close = ::close)
             } else {
                 PanelSubpageContent(
-                    mode = mode,
                     onLeft = left,
                     isLand = isLand,
                     page = page,

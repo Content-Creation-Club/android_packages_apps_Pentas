@@ -145,9 +145,9 @@ private fun TabLiveValue(m: MonitorMetric, fg: Color, dim: Color) {
     val pair = when (m) {
         MonitorMetric.FPS -> {
             val fps by remember(o.fps) {
-                o.fps.realFpsHistory.map { it.lastOrNull()?.toInt() ?: 0 }.distinctUntilChanged()
-            }.collectAsState(o.fps.realFpsHistory.value.lastOrNull()?.toInt() ?: 0)
-            "$fps" to ""
+                o.fps.realFpsHistory.map { it.lastOrNull()?.toInt() }.distinctUntilChanged()
+            }.collectAsState(o.fps.realFpsHistory.value.lastOrNull()?.toInt())
+            (fps?.toString() ?: "--") to ""
         }
         MonitorMetric.CPU -> {
             val khz by remember(o.bus) {
@@ -166,18 +166,6 @@ private fun TabLiveValue(m: MonitorMetric, fg: Color, dim: Color) {
                 o.bus.snapshot.map { it.ramUsedGb to ramGb(it) }.distinctUntilChanged()
             }.collectAsState(o.bus.snapshot.value.let { it.ramUsedGb to ramGb(it) })
             "%.1f".format(ram.first) to "/ ${ram.second}"
-        }
-        MonitorMetric.IO -> {
-            val totalMbps by remember(o.bus) {
-                o.bus.snapshot.map { it.io.totalMbps }.distinctUntilChanged()
-            }.collectAsState(o.bus.snapshot.value.io.totalMbps)
-            "%.1f".format(totalMbps) to "MB/s"
-        }
-        MonitorMetric.NET -> {
-            val rx by remember(o.bus) {
-                o.bus.netSnapshot.map { it.rxKbps }.distinctUntilChanged()
-            }.collectAsState(o.bus.netSnapshot.value.rxKbps)
-            formatRateKbps(rx)
         }
         MonitorMetric.POWER -> {
             val w by remember(o.bus) {
@@ -198,8 +186,6 @@ private fun MetricTileBody(metric: MonitorMetric) {
         MonitorMetric.CPU -> CpuTileBody()
         MonitorMetric.GPU -> GpuTileBody()
         MonitorMetric.RAM -> RamTileBody()
-        MonitorMetric.IO -> IoTileBody()
-        MonitorMetric.NET -> NetTileBody()
         MonitorMetric.POWER -> PowerTileBody()
     }
 }
@@ -209,18 +195,18 @@ private fun FpsTileBody() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
     val now by remember(o.fps) {
-        o.fps.realFpsHistory.map { it.lastOrNull() ?: 0f }.distinctUntilChanged()
-    }.collectAsState(o.fps.realFpsHistory.value.lastOrNull() ?: 0f)
+        o.fps.realFpsHistory.map { it.lastOrNull() }.distinctUntilChanged()
+    }.collectAsState(o.fps.realFpsHistory.value.lastOrNull())
     val panel = rememberPanelRates()
 
     TileLabel("FPS", "${panel.hz} Hz")
-    Text("${now.toInt()}", style = num(22.sp, 620), color = cs.primary)
+    Text(now?.toInt()?.toString() ?: "--", style = num(22.sp, 620), color = cs.primary)
     val rates = panel.ladder
     val top = rates.lastOrNull() ?: 1
     Ladder(
         n = rates.size,
         height = { rates[it].toFloat() / top },
-        lit = { now >= rates[it] - 2 },
+        lit = { (now ?: 0f) >= rates[it] - 2 },
         capped = { rates[it] > panel.hz },
         modifier = Modifier.fillMaxWidth().height(8.dp),
         gap = 2.dp,
@@ -315,65 +301,6 @@ private fun RamTileBody() {
         }
     }
     TileValue("%.1f".format(slice.usedGb) to "/ ${slice.totalGbInt}")
-}
-
-private data class IoTileSlice(
-    val readMbps: Float,
-    val writeMbps: Float,
-    val totalMbps: Float,
-)
-
-@Composable
-private fun IoTileBody() {
-    val o = LocalOverlay.current
-    val cs = MaterialTheme.colorScheme
-    val slice by remember(o.bus) {
-        o.bus.snapshot.map { IoTileSlice(it.io.readMbps, it.io.writeMbps, it.io.totalMbps) }.distinctUntilChanged()
-    }.collectAsState(o.bus.snapshot.value.let { IoTileSlice(it.io.readMbps, it.io.writeMbps, it.io.totalMbps) })
-
-    val readFrac = (slice.readMbps / 200f).coerceIn(0f, 1f)
-    val writeFrac = (slice.writeMbps / 200f).coerceIn(0f, 1f)
-
-    TileLabel("I/O", "UFS")
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(cs.surfaceContainerHighest)) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(if (slice.readMbps > 0f) readFrac.coerceAtLeast(0.06f) else 0f).clip(CircleShape).background(cs.primary))
-        }
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(cs.surfaceContainerHighest)) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(if (slice.writeMbps > 0f) writeFrac.coerceAtLeast(0.04f) else 0f).clip(CircleShape).background(cs.tertiary))
-        }
-    }
-    TileValue("%.1f".format(slice.totalMbps) to "MB/s")
-}
-
-private data class NetTileSlice(
-    val rxKbps: Float,
-    val txKbps: Float,
-    val rttMs: Int,
-)
-
-@Composable
-private fun NetTileBody() {
-    val o = LocalOverlay.current
-    val cs = MaterialTheme.colorScheme
-    val slice by remember(o.bus) {
-        o.bus.netSnapshot.map { NetTileSlice(it.rxKbps, it.txKbps, it.rttMs) }.distinctUntilChanged()
-    }.collectAsState(o.bus.netSnapshot.value.let { NetTileSlice(it.rxKbps, it.txKbps, it.rttMs) })
-
-    val rttLabel = if (slice.rttMs > 0) "${slice.rttMs}ms" else "—"
-    TileLabel("NET", rttLabel, warn = slice.rttMs >= 120)
-    // Dual RX (primary) / TX (tertiary) normalized bar indicators (scaled to 2 MB/s ceiling).
-    val rxFrac = (slice.rxKbps / 2048f).coerceIn(0.06f, 1f)
-    val txFrac = (slice.txKbps / 2048f).coerceIn(0.04f, 1f)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(cs.surfaceContainerHighest)) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(if (slice.rxKbps > 0f) rxFrac else 0f).clip(CircleShape).background(cs.primary))
-        }
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(cs.surfaceContainerHighest)) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(if (slice.txKbps > 0f) txFrac else 0f).clip(CircleShape).background(cs.tertiary))
-        }
-    }
-    TileValue(formatRateKbps(slice.rxKbps))
 }
 
 private data class PowerTileSlice(

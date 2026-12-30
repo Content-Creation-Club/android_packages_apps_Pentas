@@ -11,34 +11,36 @@ import android.net.Uri
 import android.os.Binder
 import android.os.IBinder
 import android.os.Process
-import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.runtime.snapshotFlow
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import me.sandai.charging.control.GameChargingSession
 import org.yasvara.pentas.Pentas
 import org.yasvara.pentas.cache.AppIconCache
 import org.yasvara.pentas.cache.BannerBitmapCache
 import org.yasvara.pentas.data.PerAppSettingStore
 import org.yasvara.pentas.data.fpsstats.FpsStatsCollector
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
+import org.yasvara.pentas.data.settings.TouchSettingsStore
 import org.yasvara.pentas.overlay.OverlayState
 import org.yasvara.pentas.overlay.Sidebar
 import org.yasvara.pentas.overlay.monitor.WidgetOverlay
 import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.telemetry.FpsInteractor
-import org.yasvara.pentas.telemetry.network.NetworkTelemetry
 import org.yasvara.pentas.telemetry.network.WifiLowLatencyLock
 import javax.inject.Inject
 
 /**
- * One bound session per foreground game or video app. system_server's PentasService binds
- * `pentas://session/<package>?mode=<n>`; the bind keeps this process at foreground priority
+ * WindowManager binds one session for the foreground game using
+ * `pentas://session/<package>?mode=1&session=<id>`; the bind keeps this process at foreground priority
  * with no notification, and unbinding ends the session.
  */
 @AndroidEntryPoint(Service::class)
@@ -51,7 +53,7 @@ class SessionService : Hilt_SessionService() {
     @Inject lateinit var tweaks: SessionTweaks
     @Inject lateinit var calls: CallPolicy
     @Inject lateinit var perApp: PerAppSettingStore
-    @Inject lateinit var network: NetworkTelemetry
+    @Inject lateinit var touch: TouchSettingsStore
     @Inject lateinit var fps: FpsInteractor
     @Inject lateinit var stats: FpsStatsCollector
     @Inject lateinit var statsRepo: FpsStatsRepository
@@ -60,10 +62,9 @@ class SessionService : Hilt_SessionService() {
 
     private val binder = Binder()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread(r, "PentasSessionIO").apply { isDaemon = true }
-    }
     private val wifiLock by lazy { WifiLowLatencyLock(this) }
+    private val charging by lazy { GameChargingSession(this) }
+    private var chargingJob: Job? = null
     private var bound: Uri? = null
     private var statsJob: Job? = null
 
@@ -75,7 +76,6 @@ class SessionService : Hilt_SessionService() {
     }
 
     override fun onBind(intent: Intent): IBinder {
-        (application as? Pentas)?.onSessionBound()
         val uri = intent.data
         val pkg = uri?.takeIf { it.scheme == SCHEME && it.host == HOST }?.lastPathSegment
         if (pkg == null) {
@@ -83,8 +83,7 @@ class SessionService : Hilt_SessionService() {
             return binder
         }
         bound = uri
-        val mode = uri.getQueryParameter("mode")?.toIntOrNull() ?: SidebarMode.MODE_GAME
-        if (session.currentPackage == pkg) changeMode(mode) else start(pkg, mode)
+        if (session.currentPackage != pkg) start(pkg)
         return binder
     }
 
@@ -93,7 +92,6 @@ class SessionService : Hilt_SessionService() {
         if (intent.data == bound) {
             bound = null
             stop()
-            (application as? Pentas)?.onSessionEnded()
         }
         return false
     }
@@ -103,62 +101,42 @@ class SessionService : Hilt_SessionService() {
         sidebar.onConfigurationChanged()
     }
 
-    private fun start(pkg: String, mode: Int) {
-        if (session.isLive) stop()
-        Log.i(TAG, "Start ${SidebarMode.toString(mode)} $pkg")
-        session.start(pkg, mode)
-        tweaks.restore()
-        if (mode == SidebarMode.MODE_GAME) startGame(pkg)
-        if (mode == SidebarMode.MODE_GAME || mode == SidebarMode.MODE_VIDEO) {
-            ioExecutor.execute { perApp.applySession(pkg) }
-        }
-        sidebar.start(pkg, mode)
-        publish(pkg, mode)
-    }
-
-    private fun startGame(pkg: String) {
+    private fun start(pkg: String) {
+        if (session.isLive) stop(switchingGame = true)
+        Log.i(TAG, "Start game $pkg")
+        session.start(pkg)
         setBoost(true)
         tweaks.apply()
         wifiLock.acquire(pkg)
-        network.start()
+        touch.startSession(pkg)
         widgets.start()
         calls.start()
+        chargingJob = scope.launch {
+            val pref = perApp.gameBypass(pkg)
+            snapshotFlow { pref.state.value }.collect { charging.setEnabled(it) }
+        }
+        ioExecutor.execute { perApp.applySession(pkg) }
+        sidebar.start(pkg)
     }
 
-    private fun stopGame() {
+    private fun stop(switchingGame: Boolean = false) {
+        val pkg = session.currentPackage ?: return
+        Log.i(TAG, "Stop $pkg")
+        chargingJob?.cancel()
+        if (!switchingGame) {
+            charging.close()
+            touch.stopSession()
+        }
+        sidebar.end()
         recordStats(false)
         calls.stop()
         widgets.stop()
-        network.stop()
         wifiLock.release()
         tweaks.restore()
         setBoost(false)
-    }
-
-    /** Playback started or stopped in the same app; a game never changes mode. */
-    private fun changeMode(mode: Int) {
-        if (session.mode == mode) return
-        val pkg = session.currentPackage ?: return
-        val wasVideo = session.mode == SidebarMode.MODE_VIDEO
-        session.start(pkg, mode)
-        if (mode == SidebarMode.MODE_VIDEO && !wasVideo) {
-            ioExecutor.execute { perApp.applySession(pkg) }
-            (application as? Pentas)?.evictBannersIfNoUi()
-        } else if (wasVideo && mode != SidebarMode.MODE_VIDEO) {
-            ioExecutor.execute { perApp.clearSession() }
-        }
-        sidebar.modeChanged(mode)
-    }
-
-    private fun stop() {
-        val pkg = session.currentPackage ?: return
-        Log.i(TAG, "Stop $pkg")
-        sidebar.end()
-        if (session.isGame) stopGame()
         ioExecutor.execute { perApp.clearSession() }
         fps.reset()
         session.stop()
-        publish(null, SidebarMode.MODE_NONE)
         (application as? Pentas)?.evictCachesIfNoUi()
     }
 
@@ -190,29 +168,19 @@ class SessionService : Hilt_SessionService() {
         Process.setThreadPriority(if (on) Process.THREAD_PRIORITY_DISPLAY else Process.THREAD_PRIORITY_DEFAULT)
     }
 
-    /** Read by Laras's Pentas tile: the live app and the last game played. */
-    private fun publish(live: String?, mode: Int) = ioExecutor.execute {
-        runCatching {
-            Settings.System.putString(contentResolver, KEY_SESSION_LIVE, live.orEmpty())
-            if (live != null && mode == SidebarMode.MODE_GAME) Settings.System.putString(contentResolver, KEY_LAST_GAME, live)
-        }
-    }
-
     override fun onDestroy() {
         stop()
         banners.evictAll()
         icons.clear()
         scope.cancel()
-        ioExecutor.shutdown()
-        (application as? Pentas)?.onSessionEnded()
         super.onDestroy()
     }
 
     companion object {
+        // Finish restoring the old display style before a newly bound service applies its own.
+        private val ioExecutor = Dispatchers.IO.limitedParallelism(1).asExecutor()
         private const val TAG = "Pentas"
         const val SCHEME = "pentas"
         const val HOST = "session"
-        const val KEY_SESSION_LIVE = "pentas_session_live"
-        const val KEY_LAST_GAME = "pentas_last_game"
     }
 }

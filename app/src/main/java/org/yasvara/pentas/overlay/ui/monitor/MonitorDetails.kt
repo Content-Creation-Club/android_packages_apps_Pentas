@@ -29,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +53,6 @@ import org.yasvara.pentas.overlay.monitor.AppMemory
 import org.yasvara.pentas.overlay.monitor.AppRow
 import org.yasvara.pentas.overlay.monitor.HOT_SOC
 import org.yasvara.pentas.overlay.monitor.ICON_PX
-import org.yasvara.pentas.overlay.monitor.ProcessRow
 import org.yasvara.pentas.overlay.monitor.RunningApps
 import org.yasvara.pentas.overlay.monitor.Widget
 import org.yasvara.pentas.telemetry.ClusterSnap
@@ -83,8 +81,6 @@ fun MonitorDetailContent(metric: MonitorMetric) {
             MonitorMetric.CPU -> CpuDetailCard()
             MonitorMetric.GPU -> GpuDetailCard()
             MonitorMetric.RAM -> RamDetailCard()
-            MonitorMetric.IO -> IoDetailCard()
-            MonitorMetric.NET -> NetDetailCard()
             MonitorMetric.POWER -> PowerDetailCard()
         }
     }
@@ -142,7 +138,7 @@ private fun ColumnScope.FpsDetailCard() {
     val fps by o.fps.realFpsHistory.collectAsState()
     val panel = rememberPanelRates()
 
-    CardHead("${fps.lastOrNull()?.toInt() ?: 0}", "fps") {
+    CardHead(fps.lastOrNull()?.toInt()?.toString() ?: "--", "fps") {
         if (throttled) {
             Text(
                 "Throttled",
@@ -183,12 +179,7 @@ private fun ColumnScope.FpsDetailCard() {
         Spacer(Modifier.weight(1f))
         Widget.entries.forEach { w ->
             val on = o.widgets.settings.enabled(w)
-            val shortLbl = when (w) {
-                Widget.PROCESSES -> "Proc"
-                Widget.TEMP -> "Temp"
-                Widget.NETWORK -> "Net"
-                else -> w.label
-            }
+            val shortLbl = if (w == Widget.TEMP) "Temp" else w.label
             Text(
                 shortLbl,
                 Modifier
@@ -226,20 +217,10 @@ private fun ColumnScope.CpuDetailCard() {
     }.collectAsState(
         o.bus.snapshot.value.let { CpuDetailSlice(it.cpuUsageTotal, it.cpuTempC, it.cpuClusters, it.cpuCoreUsage) },
     )
-    val procs by o.widgets.processes.collectAsState()
-    val icons = rememberAppIconCache()
-    var filter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Apps
-    val shown = remember(procs, filter) {
-        if (filter == 1) procs.filter { it.kind == 0 } else procs
-    }
 
     CardHead("${slice.usageTotal}", "%") { Temp(slice.tempC) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         slice.clusters.forEach { ClusterRow(it, slice.coreUsage) }
-    }
-    Segmented(listOf("All" to 0, "Apps" to 1), filter, { filter = it }, height = 26.dp)
-    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        items(shown, key = { "${it.kind}:${it.uid}:${it.name}" }) { ProcessRow(it, icons, 18.dp, 12.sp) }
     }
 }
 
@@ -379,151 +360,7 @@ private fun ColumnScope.RamDetailCard() {
     }
 }
 
-// ── 5. IO Detail Card ─────────────────────────────────────────────────────
-
-private data class IoDetailSlice(
-    val readMbps: Float,
-    val writeMbps: Float,
-    val totalMbps: Float,
-    val history: List<Float>,
-    val swapUsedGb: Float,
-    val swapTotalGb: Float,
-)
-
-@Composable
-private fun ColumnScope.IoDetailCard() {
-    val o = LocalOverlay.current
-    val cs = MaterialTheme.colorScheme
-    val slice by remember(o.bus) {
-        o.bus.snapshot
-            .map { IoDetailSlice(it.io.readMbps, it.io.writeMbps, it.io.totalMbps, it.io.history, it.swapUsedGb, it.swapTotalGb) }
-            .distinctUntilChanged()
-    }.collectAsState(
-        o.bus.snapshot.value.let { IoDetailSlice(it.io.readMbps, it.io.writeMbps, it.io.totalMbps, it.io.history, it.swapUsedGb, it.swapTotalGb) },
-    )
-
-    val swapPct = if (slice.swapTotalGb > 0f) (slice.swapUsedGb / slice.swapTotalGb * 100f).coerceIn(0f, 100f) else 0f
-    val peak = slice.history.maxOrNull() ?: 0f
-    val top = maxOf(20f, ceil(peak / 20f) * 20f)
-
-    CardHead("%.1f".format(slice.totalMbps), "MB/s") {
-        Text("UFS", style = num(12.sp, 600), color = cs.onSurfaceVariant)
-    }
-
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        StatPill("Read", "%.1f MB/s".format(slice.readMbps), Modifier.weight(1f))
-        StatPill("Write", "%.1f MB/s".format(slice.writeMbps), Modifier.weight(1f))
-        StatPill(
-            "Swap",
-            if (slice.swapTotalGb > 0f) "%.1f GB".format(slice.swapUsedGb) else "Off",
-            Modifier.weight(1f),
-            warn = swapPct > 90f,
-        )
-    }
-
-    TelemetryGraph(
-        values = slice.history,
-        top = top,
-        guides = listOf(top * 0.5f),
-        modifier = Modifier.weight(1f),
-        formatGuide = { "${it.roundToInt()}" },
-    )
-
-    Text(
-        "Live block I/O ready — showing swap pressure until pantaud IoSnapshot is connected",
-        style = label(10.sp),
-        color = cs.onSurfaceVariant,
-    )
-}
-
-// ── 6. NET Detail Card ────────────────────────────────────────────────────
-
-@Composable
-private fun ColumnScope.NetDetailCard() {
-    val o = LocalOverlay.current
-    val cs = MaterialTheme.colorScheme
-    val net by o.bus.netSnapshot.collectAsState()
-    var graphMode by remember { mutableIntStateOf(0) } // 0 = RX Throughput, 1 = RTT
-
-    val rxPair = formatRateKbps(net.rxKbps)
-    val txPair = formatRateKbps(net.txKbps)
-    val linkBadge = remember(net.linkMask, net.wifiStandard, net.cellGen) {
-        buildString {
-            when {
-                net.hasWifi -> append(if (net.wifiStandard >= 4) "Wi-Fi ${net.wifiStandard}" else "Wi-Fi")
-                net.hasCell -> append(
-                    when (net.cellGen) {
-                        6 -> "5G+"
-                        5 -> "5G"
-                        4 -> "4G"
-                        3 -> "3G"
-                        2 -> "2G"
-                        else -> "Cellular"
-                    },
-                )
-                net.hasEth -> append("Ethernet")
-                else -> append("Offline")
-            }
-            if (net.hasVpn) append(" · VPN")
-        }
-    }
-
-    CardHead(rxPair.first, rxPair.second) {
-        Text(
-            linkBadge,
-            Modifier
-                .clip(CircleShape)
-                .background(cs.secondaryContainer)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            style = label(10.sp, 600),
-            color = cs.onSecondaryContainer,
-        )
-    }
-
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        StatPill("Upload", "${txPair.first} ${txPair.second}", Modifier.weight(1f))
-        StatPill("Ping", if (net.rttMs > 0) "${net.rttMs} ms" else "—", Modifier.weight(1f), warn = net.rttMs >= 120)
-        StatPill("Jitter", if (net.jitterMs > 0) "${net.jitterMs} ms" else "—", Modifier.weight(1f))
-    }
-
-    Segmented(listOf("Download" to 0, "Latency" to 1), graphMode, { graphMode = it }, height = 26.dp)
-
-    val series = remember(net.wifiRxHistKbps, net.cellRxHistKbps, net.rttHistMs, net.hasWifi, graphMode) {
-        if (graphMode == 0) {
-            val raw = if (net.hasWifi || net.wifiRxHistKbps.isNotEmpty()) net.wifiRxHistKbps else net.cellRxHistKbps
-            raw.map(Int::toFloat)
-        } else {
-            net.rttHistMs.map(Int::toFloat)
-        }
-    }
-    val peak = series.maxOrNull() ?: 0f
-    val top = if (graphMode == 0) maxOf(64f, peak * 1.15f) else maxOf(60f, peak * 1.2f)
-    val mid = (top / 2f).roundToInt().toFloat()
-
-    TelemetryGraph(
-        values = series,
-        top = top,
-        guides = listOf(mid),
-        modifier = Modifier.weight(1f),
-        formatGuide = { v -> if (graphMode == 0) "${v.roundToInt()}K" else "${v.roundToInt()}ms" },
-    )
-
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "Wi-Fi ${formatSessionKb(net.wifiSessionKb)} · Cell ${formatSessionKb(net.cellSessionKb)}",
-            style = label(10.5.sp),
-            color = cs.onSurfaceVariant,
-        )
-        Spacer(Modifier.weight(1f))
-        if (net.retransPerSec > 0) {
-            Tag("Retx ${net.retransPerSec}/s", warn = true)
-        } else if (net.wifiLinkMbps > 0) {
-            Text("${net.wifiLinkMbps} Mbps", style = num(10.5.sp, 600), color = cs.onSurfaceVariant)
-        }
-    }
-}
-
-// ── 7. POWER Detail Card ──────────────────────────────────────────────────
+// ── 5. POWER Detail Card ──────────────────────────────────────────────────
 
 private data class PowerDetailSlice(
     val powerW: Float,

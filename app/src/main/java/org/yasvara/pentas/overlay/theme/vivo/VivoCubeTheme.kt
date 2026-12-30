@@ -68,7 +68,6 @@ import org.yasvara.pentas.overlay.theme.tierModes
 import org.yasvara.pentas.overlay.theme.tierNames
 import org.yasvara.pentas.overlay.theme.openGameSettings
 import org.yasvara.pentas.overlay.theme.rememberSessionDuration
-import org.yasvara.pentas.overlay.theme.rttColor
 import org.yasvara.pentas.overlay.theme.themeAccent
 import org.yasvara.pentas.overlay.theme.themePanelAlpha
 import org.yasvara.pentas.overlay.theme.unifiedOverlayTiles
@@ -85,7 +84,7 @@ import kotlin.math.roundToInt
  *   `20dp` squircle corners, `#F2202020` fill, mirrored cleanly by screen edge
  * - Tab 1 (Performance): Dual morphing CPU/GPU frequency rings (Battery Saver `#7DDB89` / Standard `#92D5FF` /
  *   Performance `#FFC72C->#E6822C` 3D torus) + 3-col telemetry (Duration, FPS, Battery) + 3-pill `ModeShiftBar`
- *   with ambient under-glow + `#FFC72C` capsule Brightness slider + Network Ping & Wi-Fi/Data `50dp` cards
+ *   with ambient under-glow + `#FFC72C` capsule Brightness slider + Wi-Fi/Data `50dp` cards
  * - Tab 2 (Engine / Q-Chip Zone): graphics, touch and sound settings
  * - Tab 3 (Game tools): 3-column `46dp x 46dp` (`11.52dp` radius) tiles (`#A6FFFFFF` ON / `#26FFFFFF` OFF)
  */
@@ -102,7 +101,7 @@ class VivoCubeTheme @Inject constructor() : GamebarTheme {
     override fun preferredHeightDp(isLandscape: Boolean): Int = 335
 
     @Composable
-    override fun Render(mode: Int, onLeft: Boolean, close: () -> Unit) {
+    override fun Render(onLeft: Boolean, close: () -> Unit) {
         val o = LocalOverlay.current
         val haptic = LocalHapticFeedback.current
         val pickerOpen by o.state.themePickerOpen
@@ -367,7 +366,6 @@ private fun VivoPerformancePanel(
         // Hairline divider
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(Color(0x0DFFFFFF)))
 
-        // Network Switch & Live Ping (`network_swtich_layout.xml`)
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -377,7 +375,7 @@ private fun VivoPerformancePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                VivoNetworkPingReadout()
+                Text("Network", style = label(11.5.sp, 550), color = Color.White)
                 Text(
                     "Game mode",
                     style = label(10.5.sp, 600),
@@ -423,7 +421,7 @@ private fun VivoTelemetryHeaderBlock(tier: Int) {
     val o = LocalOverlay.current
     val snap by o.bus.snapshot.collectAsState()
     val fpsHistory by o.fps.realFpsHistory.collectAsState()
-    val liveFps = (fpsHistory.lastOrNull() ?: 60f).roundToInt()
+    val liveFps = fpsHistory.lastOrNull()?.roundToInt()
     val (durVal, durUnit) = rememberSessionDuration(o.session.startElapsedMs)
 
     val cpuGhz = if (snap.cpuFreqMaxKhz > 0L) String.format("%.1f", snap.cpuFreqMaxKhz / 1_000_000f) else "${snap.cpuUsageTotal}"
@@ -471,7 +469,7 @@ private fun VivoTelemetryHeaderBlock(tier: Int) {
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("$liveFps", style = num(12.sp, 600), color = Color.White)
+                    Text(liveFps?.toString() ?: "--", style = num(12.sp, 600), color = Color.White)
                     Text("fps", style = label(8.5.sp, 500), color = Color.White, modifier = Modifier.padding(start = 1.dp, bottom = 1.dp))
                 }
                 Text("FPS", style = label(7.5.sp, 400), color = Color(0x99FFFFFF))
@@ -481,21 +479,6 @@ private fun VivoTelemetryHeaderBlock(tier: Int) {
                 Text("Battery", style = label(7.5.sp, 400), color = Color(0x99FFFFFF))
             }
         }
-    }
-}
-
-@Composable
-private fun VivoNetworkPingReadout() {
-    val snap by LocalOverlay.current.bus.snapshot.collectAsState()
-    val rtt = snap.net.rttMs
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Network", style = label(11.5.sp, 550), color = Color.White)
-        Text(
-            if (rtt > 0) "$rtt" else "--",
-            style = num(13.sp, 700),
-            color = rttColor(rtt),
-        )
-        Text("ms", style = label(8.5.sp, 400), color = Color(0x99FFFFFF), modifier = Modifier.padding(bottom = 1.dp))
     }
 }
 

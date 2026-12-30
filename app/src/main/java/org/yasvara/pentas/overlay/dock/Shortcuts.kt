@@ -47,49 +47,42 @@ class Shortcuts @Inject constructor(
 
     /** What [loadRail] loaded last, for [lastRail]. */
     @Volatile private var last: Last? = null
-    private class Last(val mode: Int, val exclude: String?, val rail: RailShortcuts)
+    private class Last(val exclude: String?, val rail: RailShortcuts)
 
     private val _revision = MutableStateFlow(0L)
 
     /** Monotonic revision bumped on pin, unpin, or recorded floating-window launch. */
     val revision: StateFlow<Long> = _revision.asStateFlow()
 
-    private fun key(mode: Int) = "pinned_$mode"
+    private fun pinned(): List<String> =
+        prefs.getString(KEY_PINNED, "").orEmpty().split(',').filter { it.isNotEmpty() }
 
-    fun pinned(mode: Int): List<String> =
-        prefs.getString(key(mode), "").orEmpty().split(',').filter { it.isNotEmpty() }
-
-    fun pin(mode: Int, pkg: String) {
-        prefs.edit { putString(key(mode), (pinned(mode) - pkg + pkg).joinToString(",")) }
+    fun pin(pkg: String) {
+        prefs.edit { putString(KEY_PINNED, (pinned() - pkg + pkg).joinToString(",")) }
         _revision.value++
     }
 
-    fun unpin(mode: Int, pkg: String) {
-        prefs.edit { putString(key(mode), (pinned(mode) - pkg).joinToString(",")) }
+    fun unpin(pkg: String) {
+        prefs.edit { putString(KEY_PINNED, (pinned() - pkg).joinToString(",")) }
         _revision.value++
-    }
-
-    /** Persists a drag-and-drop reordered shortcut list as the pinned order for [mode]. */
-    fun setOrder(mode: Int, pkgs: List<String>) {
-        prefs.edit { putString(key(mode), pkgs.distinct().joinToString(",")) }
     }
 
     /**
      * Reorders the visible subset of pinned apps while preserving any pinned packages
      * temporarily promoted to the top recent section or excluded as the active game.
      */
-    fun reorderPinned(mode: Int, orderedVisible: List<String>) {
+    fun reorderPinned(orderedVisible: List<String>) {
         val visibleSet = orderedVisible.toSet()
-        val preserved = pinned(mode).filter { it !in visibleSet }
-        prefs.edit { putString(key(mode), (preserved + orderedVisible).distinct().joinToString(",")) }
+        val preserved = pinned().filter { it !in visibleSet }
+        prefs.edit { putString(KEY_PINNED, (preserved + orderedVisible).distinct().joinToString(",")) }
         last = last?.let { was ->
             val pinned = was.rail.pinned.sortedBy { orderedVisible.indexOf(it.packageName) }
-            Last(was.mode, was.exclude, was.rail.copy(pinned = pinned))
+            Last(was.exclude, was.rail.copy(pinned = pinned))
         }
     }
 
     /**
-     * Records a local floating-window launch timestamp in SharedPreferences so Layang launches
+     * Records a local floating-window launch timestamp in SharedPreferences so launches
      * immediately surface at the top of the rail before UsageStatsManager updates.
      */
     fun recordLaunch(pkg: String) {
@@ -111,48 +104,43 @@ class Shortcuts @Inject constructor(
      * The rail as it was last loaded, or empty for another game. The panel drops its content when it
      * closes, so each opening starts from this instead of racing [loadRail] against its animation.
      */
-    fun lastRail(mode: Int, exclude: String?): RailShortcuts =
-        last?.takeIf { it.mode == mode && it.exclude == exclude }?.rail ?: RailShortcuts()
+    fun lastRail(exclude: String?): RailShortcuts =
+        last?.takeIf { it.exclude == exclude }?.rail ?: RailShortcuts()
 
-    suspend fun load(mode: Int, exclude: String?, slots: Int): List<AppRef> = flat(loadRail(mode, exclude), mode, slots)
+    suspend fun load(exclude: String?, slots: Int): List<AppRef> = flat(loadRail(exclude), slots)
 
     /** [lastRail] for [load]. */
-    fun last(mode: Int, exclude: String?, slots: Int): List<AppRef> = flat(lastRail(mode, exclude), mode, slots)
+    fun last(exclude: String?, slots: Int): List<AppRef> = flat(lastRail(exclude), slots)
 
     /** Pinned apps in their order, then the rest by last use. */
-    private fun flat(rail: RailShortcuts, mode: Int, slots: Int): List<AppRef> {
-        val pins = pinned(mode)
+    private fun flat(rail: RailShortcuts, slots: Int): List<AppRef> {
+        val pins = pinned()
         val (pinned, others) = (rail.recent + rail.pinned + rail.overflow).partition { it.packageName in pins }
         return (pinned.sortedBy { pins.indexOf(it.packageName) } + others).take(slots)
     }
 
     /**
-     * Loads the HyperOS-style rail layout: up to [topRecent] most recently opened apps at the top
+     * Loads the HyperOS-style rail layout: up to [TOP_RECENT] most recently opened apps at the top
      * (merging local [recordLaunch] timestamps with [UsageStatsManager]), followed by the user's
-     * pinned apps (deduped), then remaining recents up to [slots] total items.
+     * pinned apps (deduped), then remaining recents up to [RAIL_SLOTS] total items.
      */
-    suspend fun loadRail(
-        mode: Int,
-        exclude: String?,
-        topRecent: Int = 2,
-        slots: Int = 20,
-    ): RailShortcuts = withContext(Dispatchers.IO) {
+    suspend fun loadRail(exclude: String?): RailShortcuts = withContext(Dispatchers.IO) {
         val skip = setOfNotNull(exclude, context.packageName)
         val recents = recent().filter { it !in skip }
-        val topPkgs = recents.take(topRecent.coerceAtLeast(0).coerceAtMost(slots))
+        val topPkgs = recents.take(TOP_RECENT)
         val topSet = topPkgs.toSet()
 
-        val maxPinned = (slots - topPkgs.size).coerceAtLeast(0)
-        val pinnedPkgs = pinned(mode).filter { it !in skip && it !in topSet }.take(maxPinned)
+        val maxPinned = RAIL_SLOTS - topPkgs.size
+        val pinnedPkgs = pinned().filter { it !in skip && it !in topSet }.take(maxPinned)
         val used = topSet + pinnedPkgs
-        val remaining = (slots - topPkgs.size - pinnedPkgs.size).coerceAtLeast(0)
+        val remaining = maxPinned - pinnedPkgs.size
         val overflowPkgs = if (remaining == 0) emptyList() else recents.filter { it !in used }.take(remaining)
 
         RailShortcuts(
             recent = topPkgs.mapNotNull(::railRef),
             pinned = pinnedPkgs.mapNotNull(::railRef),
             overflow = overflowPkgs.mapNotNull(::railRef),
-        ).also { last = Last(mode, exclude, it) }
+        ).also { last = Last(exclude, it) }
     }
 
     /** Every launchable app, for the add picker. */
@@ -220,6 +208,9 @@ class Shortcuts @Inject constructor(
     }
 
     private companion object {
+        const val KEY_PINNED = "pinned_1"
+        const val TOP_RECENT = 2
+        const val RAIL_SLOTS = 20
         const val WINDOW_MS = 14L * 24 * 60 * 60 * 1000
         const val KEY_RECENT_LAUNCHED = "recent_launched"
         const val MAX_RECORDED = 20

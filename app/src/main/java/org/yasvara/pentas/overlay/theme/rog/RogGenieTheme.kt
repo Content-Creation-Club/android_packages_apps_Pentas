@@ -91,7 +91,6 @@ import org.yasvara.pentas.data.GameModes
 import org.yasvara.pentas.overlay.theme.formatWatts
 import org.yasvara.pentas.overlay.theme.openGameSettings
 import org.yasvara.pentas.overlay.theme.rememberMediaVolume
-import org.yasvara.pentas.overlay.theme.rttColor
 import org.yasvara.pentas.overlay.theme.themeAccent
 import org.yasvara.pentas.overlay.theme.themePanelAlpha
 import org.yasvara.pentas.overlay.ui.rememberClock
@@ -296,7 +295,7 @@ class RogGenieTheme @Inject constructor() : GamebarTheme {
     override val sortOrder = 4
 
     @Composable
-    override fun Render(mode: Int, onLeft: Boolean, close: () -> Unit) {
+    override fun Render(onLeft: Boolean, close: () -> Unit) {
         val o = LocalOverlay.current
         val ctx = LocalContext.current
         val haptic = LocalHapticFeedback.current
@@ -355,7 +354,7 @@ class RogGenieTheme @Inject constructor() : GamebarTheme {
                     o.state.open(Page.RECORD)
                 }) { tint -> Glyph(R.drawable.sym_monitoring, tint, 15.dp) },
             )
-            add(
+            if (o.state.showAppShortcuts.value) add(
                 RogWingEntry("rog_apps", "Float Apps", false, {
                     haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                     o.state.appsPin.value = false
@@ -709,11 +708,13 @@ private fun RogLandscapeCockpit(
                             }
                         }
                     } else {
-                        // 5-Metric Live Telemetry Info Row (`sub_panel_content_info.xml`)
-                        RogLiveTelemetryRow(
-                            modeColor = pal.modeColor,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Row(
+                            Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RogLiveTelemetry(pal.modeColor)
+                        }
                     }
                 }
             } else {
@@ -1153,7 +1154,7 @@ private fun RogPortraitEdgeCockpit(
                             }
                         }
                     } else {
-                        RogPortraitLiveTelemetryColumn(modeColor = pal.modeColor)
+                        RogLiveTelemetry(pal.modeColor)
                     }
                 }
             }
@@ -1213,54 +1214,16 @@ private fun RogSideBarChevronsLayer(
 }
 
 @Composable
-private fun RogLiveTelemetryRow(
-    modeColor: Color,
-    modifier: Modifier = Modifier,
-) {
+private fun RogLiveTelemetry(modeColor: Color) {
     val o = LocalOverlay.current
     val snap by o.bus.snapshot.collectAsState()
     val fpsHistory by o.fps.realFpsHistory.collectAsState()
-    val liveFps = (fpsHistory.lastOrNull() ?: 60f).roundToInt()
-    val rtt = snap.net.rttMs
+    val liveFps = fpsHistory.lastOrNull()?.roundToInt()
     val cpuGhz = if (snap.cpuFreqMaxKhz > 0L) String.format("%.1f", snap.cpuFreqMaxKhz / 1_000_000f) else "--"
-    Row(
-        modifier,
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RogInfoMetric(R.drawable.sym_speed, "$liveFps", "FPS", modeColor, Color.White)
-        RogInfoMetric(R.drawable.sym_thermostat, "%.0f°".format(snap.cpuTempC), "C", modeColor, Color.White)
-        RogInfoMetric(
-            R.drawable.sym_wifi,
-            if (rtt > 0) "$rtt" else "--",
-            "MS",
-            modeColor,
-            rttColor(rtt, good = Color(0xFF00FF35), mid = Color(0xFFFFFF2C), bad = Color(0xFFFF0029)),
-        )
-        RogInfoMetric(R.drawable.sym_bolt, formatWatts(snap.batteryPowerW), "W", modeColor, Color.White)
-        RogInfoMetric(R.drawable.sym_developer_board, cpuGhz, "GHz", modeColor, Color.White)
-    }
-}
-
-@Composable
-private fun RogPortraitLiveTelemetryColumn(modeColor: Color) {
-    val o = LocalOverlay.current
-    val snap by o.bus.snapshot.collectAsState()
-    val fpsHistory by o.fps.realFpsHistory.collectAsState()
-    val liveFps = (fpsHistory.lastOrNull() ?: 60f).roundToInt()
-    val rtt = snap.net.rttMs
-    val cpuGhz = if (snap.cpuFreqMaxKhz > 0L) String.format("%.1f", snap.cpuFreqMaxKhz / 1_000_000f) else "--"
-    RogInfoMetric(R.drawable.sym_speed, "$liveFps", "FPS", modeColor, Color.White)
-    RogInfoMetric(R.drawable.sym_thermostat, "%.0f°".format(snap.cpuTempC), "C", modeColor, Color.White)
-    RogInfoMetric(
-        R.drawable.sym_wifi,
-        if (rtt > 0) "$rtt" else "--",
-        "MS",
-        modeColor,
-        rttColor(rtt, good = Color(0xFF00FF35), mid = Color(0xFFFFFF2C), bad = Color(0xFFFF0029)),
-    )
-    RogInfoMetric(R.drawable.sym_bolt, formatWatts(snap.batteryPowerW), "W", modeColor, Color.White)
-    RogInfoMetric(R.drawable.sym_developer_board, cpuGhz, "GHz", modeColor, Color.White)
+    RogInfoMetric(R.drawable.sym_speed, liveFps?.toString() ?: "--", "FPS", modeColor)
+    RogInfoMetric(R.drawable.sym_thermostat, "%.0f°".format(snap.cpuTempC), "C", modeColor)
+    RogInfoMetric(R.drawable.sym_bolt, formatWatts(snap.batteryPowerW), "W", modeColor)
+    RogInfoMetric(R.drawable.sym_developer_board, cpuGhz, "GHz", modeColor)
 }
 
 @Composable
@@ -1370,7 +1333,6 @@ private fun RogInfoMetric(
     value: String,
     unit: String,
     glowColor: Color,
-    valueColor: Color,
 ) {
     val glowBrush = remember(glowColor) {
         Brush.radialGradient(listOf(glowColor.copy(alpha = 0.48f), Color.Transparent))
@@ -1385,7 +1347,7 @@ private fun RogInfoMetric(
             Glyph(iconRes, Color.White, 14.dp)
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = num(10.5.sp, 800), color = valueColor)
+            Text(value, style = num(10.5.sp, 800), color = Color.White)
             Text(unit, style = label(6.5.sp, 700), color = Color(0xB3FFFFFF), modifier = Modifier.padding(start = 1.dp, bottom = 1.dp))
         }
     }

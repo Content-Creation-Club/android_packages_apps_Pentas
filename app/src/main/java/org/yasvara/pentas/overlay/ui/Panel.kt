@@ -54,7 +54,7 @@ private val PageSizeTransform = SizeTransform(clip = true)
 
 /** The 320 dp panel: one page at a time, swapped in place. */
 @Composable
-fun Panel(mode: Int) {
+fun Panel(close: () -> Unit) {
     val o = LocalOverlay.current
     val page by o.state.page
     val alpha = themePanelAlpha()
@@ -82,16 +82,15 @@ fun Panel(mode: Int) {
             label = "page",
         ) { p ->
             when (p) {
-                Page.HOME -> Home(mode)
+                Page.HOME -> Home()
                 Page.WIDGETS -> WidgetsPage()
-                Page.TUNER -> Tuner(mode)
+                Page.TUNER -> Tuner()
                 Page.BATTERY -> BatteryPage()
                 Page.BLUETOOTH -> BluetoothPage()
                 Page.WIFI -> WifiPage()
-                Page.PING -> PingPage()
                 Page.RECORD -> RecordPage()
                 Page.EDIT -> EditPage()
-                Page.APPS -> AppsPage()
+                Page.APPS -> AppsPage(close)
             }
         }
     }

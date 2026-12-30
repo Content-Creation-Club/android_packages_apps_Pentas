@@ -29,11 +29,6 @@ data class DeviceProfile(
     val thermalZones: List<ThermalZoneSpec>,
     val cpuClusters: List<CpuClusterSpec>,
     val gpu: GpuSpec?,
-    val batteryTempPath: String?,
-    val batteryCurrentNowPath: String?,
-    val batteryVoltageNowPath: String?,
-    val batteryCapacityPath: String?,
-    val batteryStatusPath: String?,
 ) {
     val cpuTempPaths: List<String> = thermalZones
         .filter {
@@ -60,21 +55,7 @@ data class DeviceProfile(
 
 object DeviceProfiles {
     fun detect(): DeviceProfile {
-        val thermalZones = scanThermalZones()
-        val cpuClusters = scanCpuClusters()
-        val gpu = scanGpu()
-        val battery = scanBattery(thermalZones)
-
-        return DeviceProfile(
-            thermalZones = thermalZones,
-            cpuClusters = cpuClusters,
-            gpu = gpu,
-            batteryTempPath = battery.tempPath,
-            batteryCurrentNowPath = battery.currentNowPath,
-            batteryVoltageNowPath = battery.voltageNowPath,
-            batteryCapacityPath = battery.capacityPath,
-            batteryStatusPath = battery.statusPath,
-        )
+        return DeviceProfile(scanThermalZones(), scanCpuClusters(), scanGpu())
     }
 
     private fun scanThermalZones(): List<ThermalZoneSpec> =
@@ -140,49 +121,4 @@ object DeviceProfiles {
 
         return null
     }
-
-    private fun scanBattery(thermalZones: List<ThermalZoneSpec>): BatterySpec {
-        // The fuel gauge reads the cell; the batt_therm zone tracks the board. The zone is a fallback only.
-        val zoneFallbackPath =
-            thermalZones.firstOrNull { it.type.equals("battery", ignoreCase = true) }?.tempPath
-                ?: thermalZones.firstOrNull { it.type.equals("batt_therm", ignoreCase = true) }?.tempPath
-
-        val battery = File("/sys/class/power_supply/battery")
-        if (battery.exists()) {
-            return BatterySpec(
-                File(battery, "temp").takeIf { it.exists() }?.absolutePath ?: zoneFallbackPath,
-                File(battery, "current_now").takeIf { it.exists() }?.absolutePath,
-                File(battery, "voltage_now").takeIf { it.exists() }?.absolutePath,
-                File(battery, "capacity").takeIf { it.exists() }?.absolutePath,
-                File(battery, "status").takeIf { it.exists() }?.absolutePath,
-            )
-        }
-
-        runCatching {
-            val base = File("/sys/class/power_supply")
-            val candidate = base.listFiles()?.firstOrNull { dir ->
-                val type = File(dir, "type").takeIf { it.exists() }?.readText()?.trim()
-                type.equals("Battery", ignoreCase = true)
-            }
-            if (candidate != null) {
-                return BatterySpec(
-                    File(candidate, "temp").takeIf { it.exists() }?.absolutePath ?: zoneFallbackPath,
-                    File(candidate, "current_now").takeIf { it.exists() }?.absolutePath,
-                    File(candidate, "voltage_now").takeIf { it.exists() }?.absolutePath,
-                    File(candidate, "capacity").takeIf { it.exists() }?.absolutePath,
-                    File(candidate, "status").takeIf { it.exists() }?.absolutePath,
-                )
-            }
-        }
-
-        return BatterySpec(zoneFallbackPath, null, null, null, null)
-    }
-
-    private data class BatterySpec(
-        val tempPath: String?,
-        val currentNowPath: String?,
-        val voltageNowPath: String?,
-        val capacityPath: String?,
-        val statusPath: String?,
-    )
 }

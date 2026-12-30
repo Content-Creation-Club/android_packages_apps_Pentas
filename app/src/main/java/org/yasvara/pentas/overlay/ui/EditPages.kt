@@ -233,8 +233,7 @@ private fun EditTilesTab(monitorSlots: MonitorSlotState) {
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        // Only pantaud can read storage throughput.
-        MonitorMetric.entries.filter { it != MonitorMetric.IO || o.bus.isNativeDaemonInstalled }.forEach { candidate ->
+        MonitorMetric.entries.forEach { candidate ->
             val pinnedIdx = metricSlots.indexOf(candidate)
             val isCurrent = pinnedIdx == selectedMetricSlot
             val isPinnedElsewhere = pinnedIdx >= 0 && !isCurrent
@@ -651,14 +650,17 @@ private fun EditColorTab() {
 
 /** Launchable apps with search: open one in a window, or pin it as a rail shortcut. */
 @Composable
-fun AppsPage() {
+fun AppsPage(close: () -> Unit) {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
     val haptics = LocalPentasHaptics.current
     val pin by o.state.appsPin
     var all by remember { mutableStateOf(emptyList<AppRef>()) }
     var query by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { all = o.shortcuts.launchable() }
+    val exclude = if (pin) null else o.pkg
+    LaunchedEffect(exclude) {
+        all = o.shortcuts.launchable().filterNot { it.packageName == exclude }
+    }
     DisposableEffect(Unit) { onDispose { o.state.keyboard.value = false } }
     val shown = remember(all, query) {
         if (query.isBlank()) all else all.filter { it.label.contains(query, true) || it.packageName.contains(query, true) }
@@ -695,12 +697,11 @@ fun AppsPage() {
                     Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).clickable {
                         haptics.play(HapticToken.SuccessCelebration)
                         if (pin) {
-                            o.shortcuts.pin(o.session.mode, app.packageName)
+                            o.shortcuts.pin(app.packageName)
+                            o.state.home()
                         } else {
-                            o.shortcuts.recordLaunch(app.packageName)
-                            openInWindow(view.context, app.packageName, iconBounds)
+                            o.shortcuts.openInWindow(view.context, app.packageName, iconBounds, close)
                         }
-                        o.state.home()
                     }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

@@ -4,7 +4,6 @@
  */
 package org.yasvara.pentas.overlay.ui
 
-import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -19,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +42,7 @@ import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.SettingRow
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.kit.num
+import org.yasvara.pentas.ui.tuning.GameBypass
 import kotlin.math.abs
 
 private fun tnum(size: TextUnit, weight: Int = 600) =
@@ -50,7 +51,8 @@ private fun tnum(size: TextUnit, weight: Int = 600) =
 @Composable
 fun BatteryPage() {
     val cs = MaterialTheme.colorScheme
-    val bus = LocalOverlay.current.bus
+    val o = LocalOverlay.current
+    val bus = o.bus
     val snapshot by bus.snapshot.collectAsState()
     var flow by remember { mutableStateOf(listOf<Float>()) }
     LaunchedEffect(bus) {
@@ -90,6 +92,7 @@ fun BatteryPage() {
             PowerFlow(flow)
             SettingRow("Power", value = if (snapshot.batteryCharging) "Charging" else "On battery")
         }
+        o.pkg?.let { GameBypass(o.perApp, it) }
     }
 }
 

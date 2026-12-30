@@ -55,7 +55,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.yasvara.pentas.R
 import org.yasvara.pentas.cache.AppIconCache
-import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppListState
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.ui.kit.Block
@@ -66,13 +65,11 @@ import org.yasvara.pentas.ui.kit.ListItem
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.RoundButton
 import org.yasvara.pentas.ui.kit.Section
-import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.SwitchRow
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.theme.PentasTheme
-import org.yasvara.pentas.device.PlatformSupport
 
-/** Choose the apps that open the game or video sidebar. */
+/** Choose the apps that open the game sidebar. */
 class AppListsActivity : ComponentActivity() {
     private val resumeTick = mutableIntStateOf(0)
 
@@ -84,15 +81,12 @@ class AppListsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val kind = if (intent.getStringExtra(EXTRA_KIND) == AppKind.VIDEO.name) AppKind.VIDEO else AppKind.GAME
-        setContent { PentasTheme { AppListsScreen(kind, resumeTick.intValue, ::finish) } }
+        setContent { PentasTheme { AppListsScreen(resumeTick.intValue, ::finish) } }
     }
 
     companion object {
-        private const val EXTRA_KIND = "kind"
-
-        fun start(context: Context, kind: AppKind) {
-            val intent = Intent(context, AppListsActivity::class.java).putExtra(EXTRA_KIND, kind.name)
+        fun start(context: Context) {
+            val intent = Intent(context, AppListsActivity::class.java)
             if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }
@@ -109,26 +103,26 @@ interface AppListsDeps {
 private data class Snapshot(val rows: List<AppLists.Row> = emptyList(), val state: AppListState = AppListState())
 
 @Composable
-private fun AppListsScreen(initial: AppKind, resumeRevision: Int, finish: () -> Unit) {
+private fun AppListsScreen(resumeRevision: Int, finish: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val deps = remember { EntryPointAccessors.fromApplication(ctx.applicationContext, AppListsDeps::class.java) }
     val lists = deps.appLists()
-    // Video apps get a sidebar only from system_server's PentasService; without it the list is games only.
-    val video = PlatformSupport.pentasService
-    var tab by rememberSaveable { mutableStateOf(if (video) initial else AppKind.GAME) }
     var rev by remember { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
     var filterQuery by rememberSaveable { mutableStateOf("") }
 
     val snap by produceState(Snapshot(), rev, resumeRevision) {
-        value = withContext(Dispatchers.IO) { Snapshot(lists.rows(), lists.state()) }
+        value = withContext(Dispatchers.IO) {
+            val state = lists.state()
+            Snapshot(lists.rows(state), state)
+        }
     }
-    val set = { pkg: String, kind: AppKind -> lists.setKind(pkg, kind); rev++ }
+    val set = { pkg: String, game: Boolean -> lists.setGame(pkg, game); rev++ }
 
-    val allMembers = remember(snap.rows, tab) { snap.rows.filter { it.kind == tab } }
-    val allRemoved = remember(snap.rows, snap.state, tab) {
-        snap.rows.filter { it.kind == AppKind.NONE && snap.state.removed(it.app, tab) }
+    val allMembers = remember(snap.rows) { snap.rows.filter { it.isGame } }
+    val allRemoved = remember(snap.rows, snap.state) {
+        snap.rows.filter { snap.state.removed(it.app) }
     }
     val trimmed = filterQuery.trim()
     val members = remember(allMembers, trimmed) {
@@ -143,15 +137,11 @@ private fun AppListsScreen(initial: AppKind, resumeRevision: Int, finish: () -> 
             it.label.contains(trimmed, ignoreCase = true) || it.app.pkg.contains(trimmed, ignoreCase = true)
         }
     }
-    val own = if (tab == AppKind.GAME) snap.state.games else snap.state.videos
+    val own = snap.state.games
 
-    Screen(if (video) "Game & video apps" else "Game apps", onBack = finish, actions = {
+    Screen("Game apps", onBack = finish, actions = {
         RoundButton(R.drawable.sym_add, "Add app", { adding = true }, size = 40.dp, active = true)
     }) {
-        if (video) Segmented(
-            listOf("Games" to AppKind.GAME, "Video" to AppKind.VIDEO), tab, { tab = it }, height = 40.dp,
-        )
-
         // Inline search & filter pill directly on the main list screen
         Row(
             Modifier
@@ -167,7 +157,7 @@ private fun AppListsScreen(initial: AppKind, resumeRevision: Int, finish: () -> 
             Box(Modifier.weight(1f)) {
                 if (filterQuery.isEmpty()) {
                     Text(
-                        if (tab == AppKind.GAME) "Filter games..." else "Filter video apps...",
+                        "Filter games...",
                         style = label(14.sp),
                         color = cs.onSurfaceVariant,
                     )
@@ -186,24 +176,20 @@ private fun AppListsScreen(initial: AppKind, resumeRevision: Int, finish: () -> 
             }
         }
 
-        if (tab == AppKind.GAME) Block {
+        Block {
             SwitchRow("Find games automatically", snap.state.autoGames, { lists.autoGames = it; rev++ })
             Text(
-                "Apps that declare themselves games join the list on their own.",
+                "Show apps that identify as games without adding them manually.",
                 style = label(11.5.sp),
                 color = cs.onSurfaceVariant,
             )
         }
 
         val countHeader = if (trimmed.isEmpty()) "${members.size}" else "${members.size} / ${allMembers.size}"
-        Section(if (tab == AppKind.GAME) "Games · $countHeader" else "Video apps · $countHeader")
+        Section("Games · $countHeader")
         if (members.isEmpty()) {
             Text(
-                when {
-                    trimmed.isNotEmpty() -> "No matching apps"
-                    tab == AppKind.GAME -> "No games yet"
-                    else -> "No video apps yet"
-                },
+                if (trimmed.isNotEmpty()) "No matching apps" else "No games yet",
                 Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
                 style = label(13.sp),
                 color = cs.onSurfaceVariant,
@@ -220,7 +206,7 @@ private fun AppListsScreen(initial: AppKind, resumeRevision: Int, finish: () -> 
                     action = R.drawable.sym_close,
                     actionDesc = "Remove",
                     onClick = { GameActivity.start(ctx, row.app.pkg) },
-                    onAction = { set(row.app.pkg, AppKind.NONE) },
+                    onAction = { set(row.app.pkg, false) },
                 )
             }
         }
@@ -238,15 +224,14 @@ private fun AppListsScreen(initial: AppKind, resumeRevision: Int, finish: () -> 
                         action = R.drawable.sym_restart_alt,
                         actionDesc = "Put back",
                         onClick = { GameActivity.start(ctx, row.app.pkg) },
-                        onAction = { set(row.app.pkg, tab) },
+                        onAction = { set(row.app.pkg, true) },
                     )
                 }
             }
         }
 
         Text(
-            if (tab == AppKind.GAME) "Games open the game sidebar."
-            else "Video and music apps open the video sidebar.",
+            "Games open the game sidebar.",
             Modifier.padding(start = 4.dp, top = 8.dp),
             style = label(11.5.sp),
             color = cs.onSurfaceVariant,
@@ -254,9 +239,9 @@ private fun AppListsScreen(initial: AppKind, resumeRevision: Int, finish: () -> 
     }
 
     if (adding) {
-        AddAppSheet(snap.rows.filter { it.kind != tab }, tab, deps) { pkg ->
+        AddAppSheet(snap.rows.filter { !it.isGame }, deps) { pkg ->
             adding = false
-            if (pkg != null) set(pkg, tab)
+            if (pkg != null) set(pkg, true)
         }
     }
 }
@@ -296,7 +281,7 @@ private fun AppIcon(pkg: String, deps: AppListsDeps) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddAppSheet(candidates: List<AppLists.Row>, kind: AppKind, deps: AppListsDeps, onDone: (String?) -> Unit) {
+private fun AddAppSheet(candidates: List<AppLists.Row>, deps: AppListsDeps, onDone: (String?) -> Unit) {
     val cs = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
     val shown = remember(candidates, query) {
@@ -308,7 +293,7 @@ private fun AddAppSheet(candidates: List<AppLists.Row>, kind: AppKind, deps: App
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                if (kind == AppKind.GAME) "Add a game" else "Add a video app",
+                "Add a game",
                 style = label(18.sp, 600),
                 color = cs.onSurface,
                 modifier = Modifier.padding(start = 4.dp),
@@ -350,11 +335,6 @@ private fun AddAppSheet(candidates: List<AppLists.Row>, kind: AppKind, deps: App
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            when (row.kind) {
-                                AppKind.GAME -> "Moves out of games"
-                                AppKind.VIDEO -> "Moves out of video apps"
-                                AppKind.NONE -> null
-                            }?.let { Text(it, style = label(12.sp), color = cs.onSurfaceVariant) }
                         }
                     }
                 }

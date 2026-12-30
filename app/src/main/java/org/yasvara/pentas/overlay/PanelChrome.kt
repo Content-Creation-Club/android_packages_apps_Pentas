@@ -125,7 +125,6 @@ internal fun PanelChrome(
 /** Shared Pentas sub-pages layout (Tuner, Widgets, Battery, Wi-Fi, BT, Record, Edit, Apps). */
 @Composable
 internal fun PanelSubpageContent(
-    mode: Int,
     onLeft: Boolean,
     isLand: Boolean,
     page: Page,
@@ -138,7 +137,7 @@ internal fun PanelSubpageContent(
     ) {
         if (onLeft) {
             Rail(onClose)
-            Panel(mode)
+            Panel(onClose)
             if (isLand && page == Page.TUNER) {
                 TunerPreviewCard(tunerPreview, Modifier.width(308.dp))
             }
@@ -146,7 +145,7 @@ internal fun PanelSubpageContent(
             if (isLand && page == Page.TUNER) {
                 TunerPreviewCard(tunerPreview, Modifier.width(308.dp))
             }
-            Panel(mode)
+            Panel(onClose)
             Rail(onClose)
         }
     }

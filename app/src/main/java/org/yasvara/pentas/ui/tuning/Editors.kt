@@ -42,15 +42,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.yasvara.pentas.audio.DolbyBridge
+import org.yasvara.pentas.R
 import org.yasvara.pentas.data.AngleDriver
 import org.yasvara.pentas.data.RenderResolutionState
-import org.yasvara.pentas.data.encodeRenderScale
+import org.yasvara.pentas.data.settings.TouchProfile
 import org.yasvara.pentas.touch.RateMeter
 import org.yasvara.pentas.touch.TouchDebuggerActivity
 import org.yasvara.pentas.ui.kit.Block
@@ -72,7 +73,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 
 private val RENDER_PRESETS = listOf(
-    "Native" to 1f, "Quality" to 0.75f, "Balanced" to 0.65f, "Performance" to 0.5f, "Ultra" to 0.35f,
+    "Default" to 1f, "75%" to 0.75f, "65%" to 0.65f, "50%" to 0.5f, "35%" to 0.35f,
 )
 
 @Composable fun LiveTag() = Tag("Live")
@@ -103,16 +104,14 @@ fun GraphicsEditor(pkg: String, game: Boolean = true) {
     }
     // GameManager calls are binder calls: apply off main, then show what actually took.
     fun commit(f: Float) {
-        val max = resolution?.max ?: 1f
         if (resolution?.available != true || applying) return
         applying = true
         scope.launch {
-            val (applied, state) = withContext(Dispatchers.IO) {
-                perApp.setResolution(pkg, encodeRenderScale(f, max)) to perApp.resolutionState(pkg)
-            }
+            val target = (f * 100).roundToInt() / 100f
+            val state = perApp.setResolution(pkg, target)
             resolution = state
             scale = state.scale
-            resolutionError = if (applied) null else "Couldn't apply render resolution. Try again."
+            resolutionError = if (state.available && scale != target) "Couldn’t apply render scale." else null
             applying = false
         }
     }
@@ -120,14 +119,14 @@ fun GraphicsEditor(pkg: String, game: Boolean = true) {
     if (game) Block(padding = 10.dp) {
         val state = resolution
         val ready = state?.available == true && !applying
-        SettingRow("Render resolution", tag = {
+        SettingRow("Render scale", tag = {
             when {
                 state == null -> Tag("Checking")
                 !state.available -> Tag("Unavailable", warn = true)
                 applying -> Tag("Applying")
                 else -> RestartTag()
             }
-        }, value = "%.2f×".format(scale))
+        }, value = if (state?.available == true && scale < 1f) "%.2f×".format(scale) else null)
         if (state?.available == true) {
             ScaleFigure(scale, screen)
             Segmented(
@@ -135,12 +134,12 @@ fun GraphicsEditor(pkg: String, game: Boolean = true) {
                 selected = RENDER_PRESETS.firstOrNull { abs(it.second - scale) < 0.005f }?.second ?: 0f,
                 onSelect = { if (ready) commit(it) },
             )
+            Slider(scale, { scale = it }, range = 0.25f..1f, steps = 14, onCommit = ::commit,
+                description = "Render scale", enabled = ready)
         }
-        Slider(min(scale, 1f), { scale = it }, range = 0.25f..1f, steps = 14, onCommit = ::commit,
-            description = "Render resolution", enabled = ready)
-        Text(
-            resolutionError ?: state?.unavailableReason
-                ?: "Fully close and reopen the game to apply the new render resolution.",
+        if (state != null) Text(
+            resolutionError ?: state.unavailableReason
+                ?: "Lowering the scale uses Android’s Custom mode. Your Pentas mode still guides automatic scheduling. Restart the game to apply the scale.",
             style = label(11.sp),
             color = if (resolutionError == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         )
@@ -180,7 +179,8 @@ private fun ScaleFigure(scale: Float, screen: Pair<Int, Int>) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Screen  ${w}×$h", style = num(11.sp, 500), color = cs.onSurfaceVariant)
-            Text("Drawn  ${(w * scale).roundToInt()}×${(h * scale).roundToInt()}", style = num(11.sp, 600), color = cs.onSurface)
+            val size = if (scale == 1f) "Default" else "Scaled  ${(w * scale).roundToInt()}×${(h * scale).roundToInt()}"
+            Text(size, style = num(11.sp, 600), color = cs.onSurface)
         }
     }
 }
@@ -189,7 +189,7 @@ private fun ScaleFigure(scale: Float, screen: Pair<Int, Int>) {
 
 @Composable
 fun TouchEditor(
-    pkg: String,
+    pkg: String?,
     pad: Boolean,
     onPadTouching: (Boolean) -> Unit = {},
 ) {
@@ -197,10 +197,12 @@ fun TouchEditor(
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val haptics = LocalPentasHaptics.current
-    var scanRate by remember(pkg) { mutableIntStateOf(touch.scanRateHz(pkg)) }
+    val selected = remember(pkg, touch.revision) { touch.profile(pkg) }
+    val defaults = if (pkg == null) TouchProfile() else touch.defaults()
+    val effective = selected.resolve(defaults)
     if (pad) Block(padding = 6.dp) {
         TouchPad(
-            targetHz = scanRate,
+            targetHz = effective.reportHz ?: 0,
             onPadTouching = onPadTouching,
         )
     }
@@ -235,7 +237,7 @@ fun TouchEditor(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Touch Lab", style = label(13.sp, 700), color = cs.onSurface)
                 Text(
-                    "Jitter, linearity, stall & 18×39 edge coverage",
+                    stringResource(R.string.touch_lab_summary),
                     style = label(11.sp),
                     color = cs.onSurfaceVariant,
                 )
@@ -248,85 +250,105 @@ fun TouchEditor(
             )
         }
     }
+    val rates = touch.reportRates
+    if (rates.isEmpty()) return
+    if (pkg == null) {
+        Block(padding = 10.dp) {
+            SwitchRow(stringResource(R.string.game_touch), touch.defaultsEnabled, { touch.defaultsEnabled = it })
+            Text(stringResource(R.string.game_touch_scope), style = label(12.sp), color = cs.onSurfaceVariant)
+        }
+        if (!touch.defaultsEnabled) return
+    }
+
+    val fallback = stringResource(if (pkg == null) R.string.touch_auto else R.string.touch_default)
     Block(padding = 10.dp) {
-        SettingRow("Touch sampling rate")
+        SettingRow(
+            stringResource(R.string.touch_report_rate),
+            value = if (selected.reportHz == null) effective.reportHz?.let { "$it Hz" } else null,
+        )
         Segmented(
-            listOf("System default" to 0, "240 Hz" to 240, "480 Hz" to 480),
-            selected = scanRate,
-            onSelect = { scanRate = it; touch.setScanRateHz(pkg, it) },
+            listOf(fallback to null) + rates.map { "$it Hz" to it },
+            selected = selected.reportHz,
+            onSelect = { touch.setReportHz(pkg, it) },
         )
     }
     Block(padding = 10.dp) {
-        var stable by remember(pkg) { mutableStateOf(touch.stable(pkg)) }
-        SettingRow("Touch response")
-        Segmented(listOf("Fast" to false, "Stable" to true), stable, { stable = it; touch.setStable(pkg, it) })
-    }
-    Block(padding = 10.dp) {
-        val levels = listOf("Off" to 0, "Low" to 1,
-            "Mid" to 2, "High" to 3)
-        var edge by remember(pkg) { mutableIntStateOf(touch.edgeFilter(pkg)) }
-        val (edgeHelpActive, onEdgeHelp) = rememberPreviewHelp(TunerPreviewSpec(edgeLevel = edge))
-        SettingRow("Edge rejection", helpActive = edgeHelpActive, onHelp = onEdgeHelp)
-        Segmented(levels, edge, { edge = it; touch.setEdgeFilter(pkg, it) })
-    }
-    Block(padding = 10.dp) {
-        var expert by remember(pkg) { mutableIntStateOf(touch.expertMode(pkg)) }
-        var upThreshold by remember(pkg) { mutableIntStateOf(touch.upThreshold(pkg)) }
-        var tolerance by remember(pkg) { mutableIntStateOf(touch.tolerance(pkg)) }
-        var aimSens by remember(pkg) { mutableIntStateOf(touch.aimSensitivity(pkg)) }
-        var tapStab by remember(pkg) { mutableIntStateOf(touch.tapStability(pkg)) }
-        SettingRow("Expert mode")
-        Segmented(
-            listOf(
-                "Classic" to 1,
-                "Pro" to 2,
-                "Extreme" to 3,
-            ),
-            selected = expert,
-            onSelect = { expert = it; touch.setExpertMode(pkg, it) },
+        val levels = listOf(
+            fallback to null,
+            stringResource(R.string.touch_off) to 0, stringResource(R.string.touch_low) to 1,
+            stringResource(R.string.touch_mid) to 2, stringResource(R.string.touch_high) to 3,
         )
-        TouchTuneSlider("Touch-up threshold", upThreshold, { upThreshold = it }) {
-            touch.setUpThreshold(pkg, it)
+        val (active, help) = effective.edge?.let { rememberPreviewHelp(TunerPreviewSpec(it)) } ?: (false to null)
+        SettingRow(
+            stringResource(R.string.touch_edge),
+            value = if (selected.edge == null) effective.edge?.let { levels[it + 1].first } else null,
+            helpActive = active, onHelp = help,
+        )
+        Segmented(levels, selected.edge, {
+            if (active && it == null && defaults.edge == null) help?.invoke()
+            touch.setEdgeFilter(pkg, it)
+        })
+    }
+    Block(padding = 10.dp) {
+        val fast = stringResource(R.string.touch_fast)
+        val stable = stringResource(R.string.touch_stable)
+        val manual = if (selected.manual) stringResource(R.string.touch_manual) else fallback
+        val inherited = effective.stable.takeIf { selected.stable == null }
+        SettingRow(
+            stringResource(R.string.touch_response),
+            value = inherited?.let { if (it) stable else fast },
+        )
+        Segmented(
+            listOf(manual to null, fast to false, stable to true),
+            selected = selected.stable,
+            onSelect = { touch.setStable(pkg, it) },
+        )
+        if (selected.stable == null) {
+            if (inherited != null) Text(
+                stringResource(R.string.touch_manual_hint), style = label(12.sp), color = cs.onSurfaceVariant,
+            )
+            TouchTuneSlider(stringResource(R.string.touch_tolerance), selected.tolerance, effective.tolerance, fallback) {
+                touch.setTolerance(pkg, it)
+            }
+            TouchTuneSlider(stringResource(R.string.touch_aim), selected.aimSensitivity, effective.aimSensitivity, fallback) {
+                touch.setAimSensitivity(pkg, it)
+            }
         }
-        TouchTuneSlider("Jitter tolerance", tolerance, { tolerance = it }) {
-            touch.setTolerance(pkg, it)
-        }
-        TouchTuneSlider("Aim sensitivity", aimSens, { aimSens = it }) {
-            touch.setAimSensitivity(pkg, it)
-        }
-        TouchTuneSlider("Tap stability", tapStab, { tapStab = it }) {
+        TouchTuneSlider(stringResource(R.string.touch_stability), selected.tapStability, effective.tapStability, fallback) {
             touch.setTapStability(pkg, it)
         }
-        val isCustom = expert != 1 ||
-            upThreshold != 2 || tolerance != 2 || aimSens != 2 || tapStab != 2
-        if (isCustom) Text(
-            "Reset touch tuning",
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                haptics.play(HapticToken.WarningAlert)
-                touch.resetFineTuning(pkg)
-                expert = 1
-                upThreshold = 2; tolerance = 2; aimSens = 2; tapStab = 2
-            }.padding(8.dp),
-            style = label(12.sp, 600),
-            color = cs.error,
-        )
     }
 }
 
 @Composable
 private fun TouchTuneSlider(
     title: String,
-    level: Int,
-    onChange: (Int) -> Unit,
-    onCommit: (Int) -> Unit,
+    local: Int?,
+    effective: Int?,
+    fallback: String,
+    onCommit: (Int?) -> Unit,
 ) {
-    SettingRow(title, value = "$level / 4")
+    var level by remember(local, effective) { mutableIntStateOf(effective ?: 2) }
+    val value = when {
+        local != null || level != (effective ?: 2) -> "$level / 4"
+        effective != null -> "$fallback · $level"
+        else -> fallback
+    }
+    SettingRow(title, value = value) {
+        if (local != null) Text(
+            stringResource(R.string.touch_reset),
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onCommit(null) }.padding(6.dp),
+            style = label(12.sp, 600),
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
     Slider(
         level.toFloat(),
-        { onChange(it.roundToInt().coerceIn(0, 4)) },
+        { level = it.roundToInt() },
         range = 0f..4f,
         steps = 3,
-        onCommit = { onCommit(it.roundToInt().coerceIn(0, 4)) },
+        onCommit = { onCommit(it.roundToInt()) },
+        description = title,
     )
 }
 
@@ -347,7 +369,8 @@ private fun TouchPad(
     var fingerCount by remember { mutableIntStateOf(0) }
     var hasTelemetry by remember { mutableStateOf(false) }
 
-    val targetLabel = if (targetHz == 0) "System default" else "Target $targetHz Hz"
+    val targetLabel = if (targetHz == 0) stringResource(R.string.touch_system)
+        else stringResource(R.string.touch_requested, targetHz)
     val accentArgb = cs.primary.toArgb()
     val gridArgb = cs.outlineVariant.copy(alpha = 0.24f).toArgb()
     val progress = if (targetHz > 0) (hz.toFloat() / targetHz.toFloat()).coerceIn(0f, 1f) else 0f
@@ -772,20 +795,13 @@ private class TouchPadSurfaceView(context: Context) : View(context) {
 // ── sound ─────────────────────────────────────────────────────────────────
 
 @Composable
-fun SoundEditor(pkg: String?) {
+fun SoundEditor() {
     val dolby = rememberTuning().dolby()
-    LaunchedEffect(pkg) { dolby.refresh() }
-    val st = dolby.state
-    if (st.available) {
-        Block(padding = 10.dp) {
-            SwitchRow("Dolby Atmos", st.enabled, dolby::setEnabled)
-            Segmented(
-                listOf("Dynamic" to DolbyBridge.PROFILE_DYNAMIC, "Movie" to DolbyBridge.PROFILE_MOVIE,
-                    "Music" to DolbyBridge.PROFILE_MUSIC, "Custom" to DolbyBridge.PROFILE_CUSTOM),
-                selected = st.profile, onSelect = dolby::setProfile,
-            )
-            Text("Applies to the current audio output.",
-                style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (dolby.isAvailable) {
+        Block(Modifier.clickable(onClick = dolby::open)) {
+            SettingRow("Dolby Atmos", value = "Settings") {
+                Icon(Sym.KeyboardArrowRight, contentDescription = null)
+            }
         }
     } else {
         Text("Dolby Atmos is unavailable on this device.", style = label(12.sp))

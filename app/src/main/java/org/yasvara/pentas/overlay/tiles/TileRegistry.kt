@@ -12,7 +12,6 @@ import org.yasvara.pentas.audio.DolbyController
 import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.overlay.OverlayState
 import org.yasvara.pentas.overlay.Page
-import org.yasvara.pentas.overlay.TunerTab
 import org.yasvara.pentas.overlay.capture.ScreenshotUtil
 import org.yasvara.pentas.session.SessionTweaks
 import javax.inject.Inject
@@ -108,8 +107,8 @@ class TileRegistry @Inject constructor(
         add(ToggleableTile("lock_gesture", context.getString(R.string.tile_lock_gesture), R.drawable.sym_lock,
             state.gestureLock, { state.onGestureLock(it) }))
         if (dolby.isAvailable) {
-            add(ToggleableTile("dolby", context.getString(R.string.tile_dolby), R.drawable.sym_graphic_eq,
-                dolby.enabledState, dolby::setEnabled) { state.tuner(TunerTab.SOUND) })
+            add(FixedActionTile("dolby", context.getString(R.string.tile_dolby), R.drawable.sym_graphic_eq,
+                action = dolby::open))
         }
         add(ToggleableTile("stats_record", context.getString(R.string.tile_stats_record), R.drawable.sym_monitoring,
             state.statsRecording, { state.onStatsRecord(it) }))

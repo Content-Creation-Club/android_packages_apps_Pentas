@@ -37,11 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.yasvara.pentas.R
 import org.yasvara.pentas.cache.AppIconCache
+import org.yasvara.pentas.overlay.capture.HideFromCapture
 import org.yasvara.pentas.telemetry.TelemetrySnapshot
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.kit.num
-import org.yasvara.pentas.utils.rememberAppIconCache
 
 internal const val HOT_SOC = 70f
 internal const val HOT_BATTERY = 42f
@@ -50,6 +50,7 @@ internal const val HOT_BATTERY = 42f
 internal fun WidgetFrame(widget: Widget, overlay: WidgetOverlay, onDrag: (Float, Float) -> Unit, onDragEnd: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val s = overlay.settings
+    HideFromCapture(hide = !s.showInCapture)
     val editing by overlay.editing
     val snap by overlay.bus.snapshot.collectAsState()
     val shape = if (widget == Widget.MINI && s.miniAnchor != 3) {
@@ -62,15 +63,13 @@ internal fun WidgetFrame(widget: Widget, overlay: WidgetOverlay, onDrag: (Float,
             .then(if (editing) Modifier.border(1.5.dp, cs.primary.copy(alpha = 0.6f), shape) else Modifier)
             .clip(shape).background(cs.surface.copy(alpha = s.opacity))
             .pointerInput(editing) {
-                if (editing) detectDragGestures(onDragEnd = onDragEnd) { c, d -> c.consume(); onDrag(d.x, d.y) }
+                detectDragGestures(onDragEnd = onDragEnd) { c, d -> c.consume(); onDrag(d.x, d.y) }
             }
     ) {
         when (widget) {
             Widget.CLASSIC -> Classic(snap, overlay)
             Widget.MINI -> Mini(snap, overlay)
-            Widget.PROCESSES -> Processes(overlay)
             Widget.TEMP -> Temp(snap, s)
-            Widget.NETWORK -> NetworkCardMini(snap)
         }
     }
 }
@@ -97,7 +96,7 @@ private fun Classic(s: TelemetrySnapshot, o: WidgetOverlay) {
     val v = label(10.5.sp, 550)
     Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         if (set.shows(w, Field.FPS)) Row(verticalAlignment = Alignment.Bottom) {
-            Text("${fps.lastOrNull()?.toInt() ?: 0}", style = num(18.sp, 620), color = cs.primary)
+            Text(fps.lastOrNull()?.toInt()?.toString() ?: "--", style = num(18.sp, 620), color = cs.primary)
             Text(" fps", style = label(10.5.sp), color = cs.onSurfaceVariant)
         }
         val temp = set.shows(w, Field.TEMP)
@@ -116,16 +115,11 @@ private fun Classic(s: TelemetrySnapshot, o: WidgetOverlay) {
         if (set.shows(w, Field.RAM)) KV("RAM") {
             Text("%.1f / %.0f G".format(s.ramUsedGb, s.ramTotalGb), style = v, color = cs.onSurface)
         }
-        if (set.shows(w, Field.NET)) KV("NET") {
-            Text("↓ ${speed(s.net.rxKbps)} ↑ ${speed(s.net.txKbps)}", style = v, color = cs.onSurface)
-        }
         if (set.shows(w, Field.POWER)) KV("PWR") {
             Text("%.1fW".format(s.batteryPowerW), style = v, color = cs.onSurface)
         }
     }
 }
-
-private fun speed(kbps: Float) = if (kbps >= 1024) "%.1fM".format(kbps / 1024) else "${kbps.toInt()}K"
 
 @Composable
 private fun Mini(s: TelemetrySnapshot, o: WidgetOverlay) {
@@ -141,13 +135,12 @@ private fun Mini(s: TelemetrySnapshot, o: WidgetOverlay) {
         }, style = v)
     }
     Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        if (set.shows(w, Field.FPS)) Cell("", "${fps.lastOrNull()?.toInt() ?: 0}", cs.primary)
+        if (set.shows(w, Field.FPS)) Cell("", fps.lastOrNull()?.toInt()?.toString() ?: "--", cs.primary)
         if (set.shows(w, Field.CPU)) Cell("C", "${s.cpuUsageTotal}%")
         if (set.shows(w, Field.GPU)) Cell("G", "${s.gpuUsage}%")
         if (set.shows(w, Field.TEMP)) Cell("", "%.0f°".format(s.cpuTempC), hot(s.cpuTempC, HOT_SOC))
         if (set.shows(w, Field.POWER)) Cell("", "%.1fW".format(s.batteryPowerW), cs.primary)
         if (set.shows(w, Field.RAM)) Cell("R", "%.1fG".format(s.ramUsedGb))
-        if (set.shows(w, Field.NET)) Cell("↓", speed(s.net.rxKbps), cs.tertiary)
         if (set.shows(w, Field.BATTERY)) Cell("", "${s.batteryCapacity}%", cs.tertiary)
     }
 }
@@ -170,97 +163,35 @@ private fun Temp(s: TelemetrySnapshot, set: WidgetSettings) {
 }
 
 @Composable
-private fun NetworkCardMini(s: TelemetrySnapshot) {
-    val cs = MaterialTheme.colorScheme
-    val n = s.net
-    Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                when {
-                    n.hasWifi && n.hasCell -> "Wi-Fi+Cell"
-                    n.hasWifi -> "Wi-Fi"
-                    n.hasCell -> if (n.cellGen >= 5) "5G" else "4G"
-                    else -> "Net"
-                },
-                style = label(10.sp, 600),
-                color = cs.primary,
-            )
-            Text(if (n.rttMs > 0) "${n.rttMs}ms" else "—", style = num(10.sp, 600), color = cs.onSurfaceVariant)
-        }
-        Text("↓ ${speed(n.rxKbps)}  ↑ ${speed(n.txKbps)}", style = num(10.5.sp, 600), color = cs.onSurface)
-    }
-}
-
-@Composable
-private fun Processes(o: WidgetOverlay) {
-    val procs by o.processes.collectAsState()
-    val icons = rememberAppIconCache()
-    val system = o.settings.shows(Widget.PROCESSES, Field.SYSTEM)
-    val threads = o.settings.shows(Widget.PROCESSES, Field.THREADS)
-    val rows = procs.filter { threads || system || it.kind == 0 }.take(6)
-    Column(Modifier.width(200.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        rows.forEach { ProcessRow(it, icons) }
-        if (rows.isEmpty()) Text("—", style = label(11.sp), color = Color.Unspecified)
-    }
-}
-
-@Composable
-internal fun ProcessRow(p: ProcessUsage, icons: AppIconCache, size: Dp = 16.dp, text: TextUnit = 11.sp) =
-    AppRow(p.name, "%.1f%%".format(p.usagePercent), icons, p.usagePercent >= 50f, size, text, kind = p.kind)
-
-/** Shortens long Android HAL / kernel worker names so rows stay strictly 1-line. */
-private fun shortenName(raw: String): String = when {
-    raw.startsWith("vendor.") || raw.startsWith("android.hardware.") ->
-        raw.substringAfterLast('.').ifEmpty { raw }
-    raw.startsWith("kworker/") && '-' in raw ->
-        "kworker/" + raw.substringAfter('-')
-    else -> raw
-}
-
-/** Icon (real app icon OR monochrome Material You kernel/HAL/thread icon), label & value. */
-@Composable
 internal fun AppRow(
     name: String,
     value: String,
     icons: AppIconCache,
-    warn: Boolean = false,
     size: Dp = 16.dp,
     text: TextUnit = 11.sp,
-    kind: Int = 0,
 ) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val icon = if (kind == 0) icons.icon(name, ICON_PX) else null
+        val icon = icons.icon(name, ICON_PX)
         if (icon != null) {
             Image(icon, null, Modifier.size(size).clip(RoundedCornerShape(4.dp)))
         } else {
-            val isKernel = name.startsWith("kworker") || name.startsWith("irq/") || name.startsWith("kswapd")
-            val glyphRes = when {
-                kind == 2 -> R.drawable.sym_bolt
-                isKernel -> R.drawable.sym_memory
-                else -> R.drawable.sym_developer_board
-            }
-            val tint = if (kind == 2 || isKernel) cs.primary else cs.onSurfaceVariant
             Box(
                 Modifier.size(size).clip(RoundedCornerShape(5.dp)).background(cs.primary.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Glyph(glyphRes, tint, size * 0.72f)
+                Glyph(R.drawable.sym_developer_board, cs.onSurfaceVariant, size * 0.72f)
             }
         }
-        val labelStr = if (kind == 0) {
-            val l = icons.label(name)
-            if (l == name) shortenName(name) else l
-        } else shortenName(name)
         Text(
-            labelStr,
+            icons.label(name),
             Modifier.weight(1f),
             style = label(text),
             color = cs.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(value, style = num(text, 600), color = if (warn) cs.error else cs.onSurfaceVariant)
+        Text(value, style = num(text, 600), color = cs.onSurfaceVariant)
     }
 }
 

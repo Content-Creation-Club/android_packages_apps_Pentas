@@ -37,16 +37,16 @@ class YasvaraTheme @Inject constructor() : GamebarTheme {
     override val sortOrder = 0
 
     @Composable
-    override fun Render(mode: Int, onLeft: Boolean, close: () -> Unit) {
+    override fun Render(onLeft: Boolean, close: () -> Unit) {
         val o = LocalOverlay.current
         val pickerOpen by o.state.themePickerOpen
         Box {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (onLeft) {
                     Rail(close)
-                    Panel(mode)
+                    Panel(close)
                 } else {
-                    Panel(mode)
+                    Panel(close)
                     Rail(close)
                 }
             }

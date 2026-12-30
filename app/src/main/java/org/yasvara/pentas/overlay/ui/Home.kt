@@ -83,7 +83,6 @@ import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.Page
 import org.yasvara.pentas.overlay.tiles.TileAction
 import org.yasvara.pentas.overlay.tiles.tilePainter
-import org.yasvara.pentas.session.SidebarMode
 import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.HapticToken
@@ -119,10 +118,10 @@ internal fun Modifier.pressScale(
 }
 
 @Composable
-fun Home(mode: Int) {
+fun Home() {
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(Kit.Gap)) {
         Header()
-        if (mode == SidebarMode.MODE_GAME) Monitor(Modifier.weight(1f)) { Controls() } else VideoControls()
+        Monitor(Modifier.weight(1f)) { Controls() }
     }
 }
 
@@ -143,15 +142,6 @@ private fun ColumnScope.Controls() {
     Toggles()
     Spacer(Modifier.weight(1f))
     Tools()
-}
-
-@Composable
-private fun ColumnScope.VideoControls() {
-    MediaCard()
-    BrightnessRow()
-    Toggles()
-    Spacer(Modifier.weight(1f))
-    Tools { it.id != "lock_gesture" && it.id != "stats_record" }
 }
 
 @Composable
@@ -575,12 +565,12 @@ private fun TileIcon(t: TileAction, tint: Color) {
 }
 
 @Composable
-private fun Tools(shown: (TileAction) -> Boolean = { true }) {
+private fun Tools() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
     val haptics = LocalPentasHaptics.current
     val scope = rememberCoroutineScope()
-    val tools = o.tiles.tools.filter(shown)
+    val tools = o.tiles.tools
     val pages = remember(tools) { tools.chunked(4) }
     if (pages.isEmpty()) return
     val pager = rememberPagerState { pages.size }
@@ -707,7 +697,7 @@ private fun RowScope.ToolTile(
 private fun GameSettingsButton() {
     val o = LocalOverlay.current
     val context = LocalContext.current
-    val quickTheme = o.session.isGame && o.settings.quickThemeSwitcherState.value
+    val quickTheme = o.settings.quickThemeSwitcherState.value
     RoundButton(
         R.drawable.sym_settings, "App settings", { openGameSettings(o, context) },
         onLongClick = if (quickTheme) ({ o.state.themePickerOpen.value = !o.state.themePickerOpen.value }) else null,

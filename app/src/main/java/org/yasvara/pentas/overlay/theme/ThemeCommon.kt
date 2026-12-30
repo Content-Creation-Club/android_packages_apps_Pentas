@@ -147,15 +147,6 @@ fun rememberSessionDuration(startElapsedMs: Long): Pair<String, String> {
     }
 }
 
-/** OEM-standard network RTT latency color coding. */
-fun rttColor(rttMs: Int, good: Color = Color(0xFF47C666), mid: Color = Color(0xFFF6C100), bad: Color = Color(0xFFEF526C)): Color =
-    when {
-        rttMs <= 0 -> Color(0xFF808080)
-        rttMs < 60 -> good
-        rttMs < 120 -> mid
-        else -> bad
-    }
-
 /** Reusable floating-app dock rail used by HyperOS (detached), OPlus (nav capsule), and Vivo (edge dock). */
 @Composable
 fun FloatingAppDockColumn(
@@ -176,9 +167,10 @@ fun FloatingAppDockColumn(
     val o = LocalOverlay.current
     val haptic = LocalHapticFeedback.current
     val view = LocalView.current
-    val mode = o.session.mode
-    var apps by remember { mutableStateOf(o.shortcuts.last(mode, o.pkg, maxApps)) }
-    LaunchedEffect(mode, o.pkg) { apps = o.shortcuts.load(mode, o.pkg, maxApps) }
+    if (!o.state.showAppShortcuts.value) return
+    val pkg = o.pkg
+    var apps by remember(pkg, maxApps) { mutableStateOf(o.shortcuts.last(pkg, maxApps)) }
+    LaunchedEffect(pkg, maxApps) { apps = o.shortcuts.load(pkg, maxApps) }
 
     Column(
         modifier = modifier.fillMaxHeight(),
@@ -199,8 +191,7 @@ fun FloatingAppDockColumn(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        openInWindow(view.context, app.packageName, iconBounds)
-                        close()
+                        o.shortcuts.openInWindow(view.context, app.packageName, iconBounds, close)
                     },
                 ) {
                     Box(

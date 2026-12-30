@@ -4,31 +4,8 @@
  */
 package org.yasvara.pentas.data
 
-/** Classification for the sidebar session. */
-enum class AppKind { NONE, GAME, VIDEO }
-
 /** What the automatic detection sees in an app ([AppClassifier]). */
-data class AppTraits(val pkg: String, val game: Boolean, val video: Boolean)
-
-/**
- * Wire form of a list, `pkg=1;pkg=0`: `=1` (or a bare package) adds the app, `=0` takes out an
- * app the automatic detection picked.
- */
-object AppListCodec {
-    fun parse(raw: String?): Map<String, Boolean> {
-        if (raw.isNullOrEmpty()) return emptyMap()
-        val out = LinkedHashMap<String, Boolean>()
-        for (entry in raw.split(';')) {
-            val eq = entry.indexOf('=')
-            val pkg = (if (eq >= 0) entry.substring(0, eq) else entry).trim()
-            if (pkg.isNotEmpty()) out[pkg] = eq < 0 || entry.substring(eq + 1).trim() != "0"
-        }
-        return out
-    }
-
-    fun format(entries: Map<String, Boolean>): String =
-        entries.entries.joinToString(";") { (pkg, on) -> "$pkg=${if (on) 1 else 0}" }
-}
+data class AppTraits(val pkg: String, val game: Boolean)
 
 /** Mode values shared with GameSpace. */
 object GameModes {
@@ -41,6 +18,17 @@ object GameModes {
         PERFORMANCE -> "Performance"
         BATTERY -> "Battery saver"
         else -> "Standard"
+    }
+
+    /** Only replace a mode this list can own. Unsupported preferences still inform App Scheduling. */
+    fun platformMode(preferred: Int?, previous: Int?, active: Int, available: IntArray): Int? {
+        if (active !in ALL) return null
+        val target = when {
+            preferred != null && preferred in ALL && preferred in available -> preferred
+            previous == active && STANDARD in available -> STANDARD
+            else -> return null
+        }
+        return target.takeUnless { it == active }
     }
 }
 
@@ -71,16 +59,9 @@ data class GameSpaceLists(
         if (pkg !in games && (!detected || pkg in denied || !GameSpaceCodec.valid(pkg))) return this
         return copy(games = games + (pkg to mode))
     }
-
-    /** Discovery must not opt a game into performance mode. */
-    fun withDetected(pkgs: Collection<String>): GameSpaceLists {
-        val fresh = pkgs.filter { GameSpaceCodec.valid(it) && it !in games && it !in denied }
-        if (fresh.isEmpty()) return this
-        return copy(games = games + fresh.associateWith { GameModes.STANDARD })
-    }
 }
 
-/** Wire form of [GameSpaceLists], validated exactly as GameListManager parses it. */
+/** Wire form of [GameSpaceLists], validated as PentasSessionBinder parses it. */
 object GameSpaceCodec {
     private val PKG = Regex("[a-zA-Z0-9_.]+")
     private val MODE = Regex("\\d+")
@@ -98,7 +79,7 @@ object GameSpaceCodec {
         return out
     }
 
-    /** Any listed package is a game to GameListManager, so a mode below 1 is written as 1. */
+    /** Any listed package is a game to the session binder, even with a mode of zero. */
     fun formatGames(games: Map<String, Int>): String =
         games.entries.filter { valid(it.key) }.joinToString(";") { (pkg, mode) -> "$pkg=${mode.coerceAtLeast(GameModes.STANDARD)}" }
 
@@ -108,46 +89,12 @@ object GameSpaceCodec {
     fun formatDenied(denied: Set<String>): String = denied.filter { valid(it) }.joinToString(";")
 }
 
-/** Both lists and the auto-detect switch, classified exactly as PentasService.classify does. */
+/** Explicit membership wins over removal, then auto-detection. */
 data class AppListState(
     val games: Map<String, Boolean> = emptyMap(),
-    val videos: Map<String, Boolean> = emptyMap(),
     val autoGames: Boolean = true,
 ) {
-    fun kindOf(app: AppTraits): AppKind {
-        when (games[app.pkg]) {
-            true -> return AppKind.GAME
-            false -> Unit
-            null -> if (detects(app, AppKind.GAME)) return AppKind.GAME
-        }
-        return when (videos[app.pkg]) {
-            true -> AppKind.VIDEO
-            false -> AppKind.NONE
-            null -> if (detects(app, AppKind.VIDEO)) AppKind.VIDEO else AppKind.NONE
-        }
-    }
+    fun isGame(app: AppTraits): Boolean = games[app.pkg] ?: (autoGames && app.game)
 
-    /** True when the automatic detection alone puts [app] in [kind]'s list. */
-    fun detects(app: AppTraits, kind: AppKind): Boolean = when (kind) {
-        AppKind.GAME -> autoGames && app.game
-        AppKind.VIDEO -> app.video
-        AppKind.NONE -> false
-    }
-
-    /** True when the user took [app] out of [kind]'s automatic picks. */
-    fun removed(app: AppTraits, kind: AppKind): Boolean {
-        val list = if (kind == AppKind.GAME) games else videos
-        return list[app.pkg] == false && detects(app, kind)
-    }
-
-    /** The fewest entries that make [app] classify as [kind]. */
-    fun with(app: AppTraits, kind: AppKind): AppListState {
-        fun Map<String, Boolean>.want(on: Boolean, auto: Boolean) =
-            toMutableMap().apply { if (on == auto) remove(app.pkg) else put(app.pkg, on) }
-        val g = games.want(kind == AppKind.GAME, detects(app, AppKind.GAME))
-        // A game classifies before the video list is read, so a game keeps its video entry.
-        val v = if (kind == AppKind.GAME) videos
-            else videos.want(kind == AppKind.VIDEO, detects(app, AppKind.VIDEO))
-        return copy(games = g, videos = v)
-    }
+    fun removed(app: AppTraits): Boolean = games[app.pkg] == false && autoGames && app.game
 }

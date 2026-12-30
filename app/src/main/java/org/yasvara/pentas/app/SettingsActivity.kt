@@ -7,8 +7,8 @@ package org.yasvara.pentas.app
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateDpAsState
@@ -52,8 +52,11 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,27 +78,30 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.yasvara.pentas.R
 import org.yasvara.pentas.cache.AppIconCache
-import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
+import org.yasvara.pentas.data.SystemSettings
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
-import org.yasvara.pentas.session.SessionService
+import org.yasvara.pentas.session.ActiveSessionStore
 import org.yasvara.pentas.settings.fpsstats.FpsStatsActivity
 import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.Sym
 import org.yasvara.pentas.ui.settings.PentasCustomizationStudio
 import org.yasvara.pentas.ui.theme.PentasTheme
+import org.yasvara.pentas.ui.tuning.TouchEditor
 import org.yasvara.pentas.utils.rememberAppIconCache
 import kotlin.math.roundToInt
-import org.yasvara.pentas.device.PlatformSupport
 
 /** Sidebar appearance, library and session settings. */
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface SettingsDeps {
     fun settings(): AppSettings
+    fun session(): ActiveSessionStore
+    fun systemSettings(): SystemSettings
     fun appLists(): AppLists
     fun fpsStats(): FpsStatsRepository
 }
@@ -125,18 +132,17 @@ private data class Library(val games: List<String>, val labels: List<String>)
 
 private data class Overview(
     val library: Library,
-    val videoApps: Int,
     val sessions: Int,
     val lastFps: Float?,
     val liveAppLabel: String?,
+    val threeFingerScreenshot: Boolean,
 )
 
 private fun loadOverview(context: Context, deps: SettingsDeps): Overview {
     val rows = deps.appLists().rows()
-    val gameRows = rows.filter { it.kind == AppKind.GAME }
+    val gameRows = rows.filter { it.isGame }
     val sessions = runCatching { deps.fpsStats().listSessions() }.getOrDefault(emptyList())
-    val cr = context.contentResolver
-    val liveAppLabel = Settings.System.getString(cr, SessionService.KEY_SESSION_LIVE)
+    val liveAppLabel = deps.session().currentPackage
         ?.takeIf { it.isNotEmpty() }
         ?.let { pkg ->
             runCatching {
@@ -147,10 +153,10 @@ private fun loadOverview(context: Context, deps: SettingsDeps): Overview {
         }
     return Overview(
         library = Library(gameRows.map { it.app.pkg }, gameRows.map { it.label }),
-        videoApps = rows.count { it.kind == AppKind.VIDEO },
         sessions = sessions.size,
         lastFps = sessions.maxByOrNull { it.startTimeMs }?.fpsAvg,
         liveAppLabel = liveAppLabel,
+        threeFingerScreenshot = deps.systemSettings().threeScreenshot == 1,
     )
 }
 
@@ -158,6 +164,14 @@ private fun loadOverview(context: Context, deps: SettingsDeps): Overview {
 
 @Composable
 private fun PentasSettingsScreen(deps: SettingsDeps, revision: Int, onBack: () -> Unit) {
+    var editingTouch by rememberSaveable { mutableStateOf(false) }
+    if (editingTouch) {
+        BackHandler { editingTouch = false }
+        Screen(stringResource(R.string.game_touch_defaults), onBack = { editingTouch = false }) {
+            TouchEditor(pkg = null, pad = false)
+        }
+        return
+    }
     val context = LocalContext.current
     val appSettings = deps.settings()
     val obs = appSettings.observable
@@ -191,14 +205,14 @@ private fun PentasSettingsScreen(deps: SettingsDeps, revision: Int, onBack: () -
         item { SectionLabel("Apps") }
         item {
             Group {
-                // Video apps get a sidebar only from system_server's PentasService.
-                val video = PlatformSupport.pentasService
-                LinkRow("Games", overview?.library?.games?.size?.let { countLabel(it) }, if (video) Position.FIRST else Position.SINGLE) {
-                    AppListsActivity.start(context, AppKind.GAME)
+                LinkRow("Games", overview?.library?.games?.size?.let { countLabel(it) }, Position.FIRST) {
+                    AppListsActivity.start(context)
                 }
-                if (video) LinkRow("Video apps", overview?.videoApps?.let { countLabel(it) }, Position.LAST) {
-                    AppListsActivity.start(context, AppKind.VIDEO)
-                }
+                LinkRow(
+                    stringResource(R.string.game_touch_defaults),
+                    stringResource(R.string.game_touch_summary),
+                    Position.LAST,
+                ) { editingTouch = true }
             }
         }
 
@@ -225,8 +239,10 @@ private fun PentasSettingsScreen(deps: SettingsDeps, revision: Int, onBack: () -
                     listOf("0" to "Silent", "1" to "Vibrate", "2" to "Sound", "3" to "Keep"))
                 SwitchRow(obs, AppSettings.KEY_LOCK_BOTTOM_GESTURE, false, "Lock home swipe",
                     "Blocks the swipe that reveals the navigation bar in full-screen games. Side back still works")
-                SwitchRow(obs, AppSettings.KEY_NO_THREE_SCREENSHOT, true, "Block three-finger screenshot",
-                    "Stops the gesture from firing mid-game")
+                if (overview?.threeFingerScreenshot == true) {
+                    SwitchRow(obs, AppSettings.KEY_NO_THREE_SCREENSHOT, true, "Block three-finger screenshot",
+                        "Stops the gesture from firing mid-game")
+                }
                 SwitchRow(obs, "pentas_stay_awake", false, "Keep screen on", null)
                 SwitchRow(obs, "pentas_auto_brightness_disabled", true, "Lock brightness",
                     "Auto-brightness pauses in game", Position.LAST)

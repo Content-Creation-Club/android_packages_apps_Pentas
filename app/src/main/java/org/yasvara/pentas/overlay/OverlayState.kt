@@ -8,24 +8,22 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import org.yasvara.pentas.data.GameModes
+import org.yasvara.pentas.overlay.ui.monitor.MonitorMetric
 import org.yasvara.pentas.ui.tuning.TunerPreviewController
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /** Where the open panel is. One page at a time; the rail stays. */
-enum class Page { HOME, WIDGETS, TUNER, BATTERY, BLUETOOTH, WIFI, PING, RECORD, EDIT, APPS }
+enum class Page { HOME, WIDGETS, TUNER, BATTERY, BLUETOOTH, WIFI, RECORD, EDIT, APPS }
 
 enum class TunerTab { MODE, GRAPHICS, TOUCH, SOUND }
-
-/** The game home's live tiles, in tile order. */
-enum class Metric { FPS, CPU, GPU, RAM }
 
 /** Session-scoped sidebar state. Lives as long as the :ui process, reset per session. */
 @Singleton
 class OverlayState @Inject constructor() {
     val page = mutableStateOf(Page.HOME)
     /** The tile opened into its detail card; null shows all four. */
-    val metric = mutableStateOf<Metric?>(null)
+    val metric = mutableStateOf<MonitorMetric?>(null)
     val tunerTab = mutableStateOf(TunerTab.GRAPHICS)
     val tunerPreview = TunerPreviewController()
     /** In-sidebar quick theme switcher popover visibility. */
@@ -42,6 +40,7 @@ class OverlayState @Inject constructor() {
 
     val gestureLock = mutableStateOf(false)
     val keyboard = mutableStateOf(false)
+    val showAppShortcuts = mutableStateOf(false)
     /** APPS page purpose: true pins a rail shortcut, false opens the app in a window. */
     val appsPin = mutableStateOf(false)
 
@@ -56,8 +55,6 @@ class OverlayState @Inject constructor() {
     }
     fun tuner(tab: TunerTab) { tunerTab.value = tab; open(Page.TUNER) }
     fun home() = open(Page.HOME)
-    /** Opens [m]'s card, or folds it back when it is the open one. */
-    fun toggle(m: Metric) { metric.value = m.takeIf { it != metric.value } }
 
     fun reset() {
         page.value = Page.HOME
