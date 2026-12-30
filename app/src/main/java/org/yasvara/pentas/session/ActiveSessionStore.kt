@@ -4,6 +4,10 @@
  */
 package org.yasvara.pentas.session
 
+import android.app.ActivityManager
+import android.app.ActivityTaskManager
+import android.os.UserHandle
+import android.view.Display
 import android.os.SystemClock
 import org.yasvara.pentas.session.SidebarMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +34,16 @@ class ActiveSessionStore @Inject constructor() {
     val startElapsedMs: Long get() = _session.value?.startElapsedMs ?: 0L
     val isLive: Boolean get() = _session.value != null
     val isGame: Boolean get() = mode == SidebarMode.MODE_GAME
+
+    /** Resolve the bound game, not the floating app that might currently have focus. */
+    fun visibleTask(): ActivityManager.RunningTaskInfo? {
+        val pkg = currentPackage ?: return null
+        return ActivityTaskManager.getService().getTasks(10, false, false, Display.DEFAULT_DISPLAY)
+            .firstOrNull {
+                it.userId == UserHandle.myUserId() && it.isVisibleRequested &&
+                    it.topActivity?.packageName == pkg && it.taskId >= 0
+            }
+    }
 
     fun start(packageName: String, mode: Int) {
         _session.value = Session(packageName, mode, SystemClock.elapsedRealtime())

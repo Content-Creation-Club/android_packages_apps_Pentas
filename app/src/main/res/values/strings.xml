@@ -5,6 +5,8 @@
 -->
 <resources>
     <string name="settings_title">Pentas</string>
+    <string name="projection_in_use">Stop the current screen capture before starting another.</string>
+    <string name="game_task_unavailable">Game window unavailable. Recording did not start.</string>
     <string name="tile_stay_awake">Stay awake</string>
     <string name="tile_wifi">Wi-Fi</string>
     <string name="tile_dnd">DND</string>

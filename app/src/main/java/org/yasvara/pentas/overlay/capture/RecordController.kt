@@ -5,26 +5,31 @@
 package org.yasvara.pentas.overlay.capture
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.ActivityOptions
+import android.app.ActivityOptions.LaunchCookie
 import android.app.ActivityTaskManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionInfo
 import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import com.android.systemui.mediaprojection.MediaProjectionCaptureTarget
 import dagger.hilt.android.qualifiers.ApplicationContext
+import org.yasvara.pentas.R
 import org.yasvara.pentas.overlay.OverlayState
 import org.yasvara.pentas.session.ActiveSessionStore
-import org.yasvara.pentas.session.SidebarMode
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * The sidebar's recorder. PenguinOS has no Rekam, so this drives SystemUI's screen recorder,
- * which has no pause: [tap] starts or stops. In a game it records only the game's task.
+ * Start and stop SystemUI's recorder. Game-only capture requires a visible game task.
  */
 @Singleton
 class RecordController @Inject constructor(
@@ -36,35 +41,50 @@ class RecordController @Inject constructor(
     private val recorder = ComponentName("com.android.systemui", "com.android.systemui.screenrecord.RecordingService")
     private var lastToggle = 0L
 
-    /** Reads whether a recording is running while the panel is open. */
-    fun connect() = refresh()
+    private val projections = context.getSystemService(MediaProjectionManager::class.java)
+    private val watcher = object : MediaProjectionManager.Callback() {
+        override fun onStart(info: MediaProjectionInfo) = refresh()
+        override fun onStop(info: MediaProjectionInfo) = refresh()
+    }
 
-    fun disconnect() = main.removeCallbacksAndMessages(null)
+    fun connect() {
+        projections.addCallback(watcher, main)
+        main.post(::refresh)
+    }
 
-    /** Idle: starts recording (only the game when in one). Recording: stops. */
-    fun tap() = if (state.recording.value) stop() else start(gameMode)
+    fun disconnect() {
+        projections.removeCallback(watcher)
+    }
+
+    /** Idle: starts recording the game. Recording: stops. */
+    fun tap() = if (state.recording.value) stop() else start(gameOnly = true)
 
     fun start(gameOnly: Boolean) {
         if (state.recording.value || !debounced()) return
+        if (projections.activeProjectionInfo != null) {
+            Toast.makeText(context, R.string.projection_in_use, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val target = if (gameOnly) gameTarget() else null
+        if (gameOnly && target == null) {
+            Toast.makeText(context, R.string.game_task_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
         runCatching {
             val intent = Intent(ACTION_START).setComponent(recorder)
                 .putExtra("extra_resultCode", Activity.RESULT_OK)
                 .putExtra("extra_useAudio", AUDIO_INTERNAL)
                 .putExtra("extra_showTaps", false)
-            if (gameOnly) gameTask()?.let { intent.putExtra("extra_captureTarget", MediaProjectionCaptureTarget(null, it)) }
+            if (target != null) intent.putExtra("extra_captureTarget", target)
             context.startForegroundService(intent)
         }.onFailure { Log.w(TAG, "Screen record start failed", it) }
-        refreshSoon()
     }
 
     fun stop() {
-        if (!state.recording.value || !debounced()) return
+        if (!isRecording() || !debounced()) return
         runCatching { context.startService(Intent(ACTION_STOP).setComponent(recorder)) }
             .onFailure { Log.w(TAG, "Screen record stop failed", it) }
-        refreshSoon()
     }
-
-    val gameMode: Boolean get() = session.mode == SidebarMode.MODE_GAME
 
     private fun debounced(): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -73,14 +93,13 @@ class RecordController @Inject constructor(
         return true
     }
 
-    /** The projection starts and stops asynchronously. */
-    private fun refreshSoon() = listOf(500L, 2000L, 4000L).forEach { main.postDelayed(::refresh, it) }
+    private fun isRecording(): Boolean {
+        val info = projections.activeProjectionInfo ?: return false
+        return info.packageName == recorder.packageName && info.userHandle == Process.myUserHandle()
+    }
 
     private fun refresh() {
-        val running = runCatching {
-            val mpm = context.getSystemService(MediaProjectionManager::class.java)
-            mpm.javaClass.getMethod("getActiveProjectionInfo").invoke(mpm) != null
-        }.getOrDefault(false)
+        val running = isRecording()
         state.recording.value = running
         state.recordingPaused.value = false
         state.recordingSinceMs.longValue = when {
@@ -90,11 +109,20 @@ class RecordController @Inject constructor(
         }
     }
 
-    private fun gameTask(): Int? = runCatching {
-        val pkg = session.currentPackage
-        ActivityTaskManager.getService().getTasks(10, false, true, -1)
-            .firstOrNull { it.topActivity?.packageName == pkg || it.baseActivity?.packageName == pkg }?.taskId
-    }.getOrNull()
+    private fun gameTarget(): MediaProjectionCaptureTarget? = runCatching {
+        // Use the same path as SystemUI's app selector to attach the cookie to the running
+        // activity. Passing a new, unregistered cookie only triggers WM's task-ID fallback.
+        val task = session.visibleTask() ?: return@runCatching null
+        val cookie = LaunchCookie()
+        val options = ActivityOptions.makeBasic().apply { setLaunchCookie(cookie) }
+        val result = ActivityTaskManager.getService().startActivityFromRecents(task.taskId, options.toBundle())
+        if (result != ActivityManager.START_TASK_TO_FRONT) return@runCatching null
+        val confirmed = session.visibleTask() ?: return@runCatching null
+        if (confirmed.taskId != task.taskId || !confirmed.containsLaunchCookie(cookie.binder)) {
+            return@runCatching null
+        }
+        MediaProjectionCaptureTarget(cookie, task.taskId)
+    }.onFailure { Log.w(TAG, "Unable to select the game for recording", it) }.getOrNull()
 
     private companion object {
         const val TAG = "Pentas"

@@ -17,7 +17,7 @@ import org.yasvara.pentas.ui.kit.ListItem
 fun RecordPage() {
     val o = LocalOverlay.current
     SubPage("Record") {
-        val choices = if (o.record.gameMode) listOf(true to "This game", false to "Full screen") else listOf(false to "Full screen")
+        val choices = listOf(true to "This game", false to "Full screen")
         choices.forEachIndexed { i, (game, name) ->
             ListItem(
                 title = name, shape = Kit.connected(i, choices.size),
