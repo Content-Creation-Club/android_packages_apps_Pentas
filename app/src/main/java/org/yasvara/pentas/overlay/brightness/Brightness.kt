@@ -44,7 +44,7 @@ class Brightness @Inject constructor(@ApplicationContext private val context: Co
             context.contentResolver,
             Settings.System.SCREEN_BRIGHTNESS_MODE,
             Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
-            UserHandle.USER_CURRENT,
+            UserHandle.myUserId(),
         ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
         val info = display?.brightnessInfo ?: return
         val gamma = convertLinearToGammaFloat(info.brightness, info.brightnessMinimum, info.brightnessMaximum)
@@ -67,7 +67,7 @@ class Brightness @Inject constructor(@ApplicationContext private val context: Co
             context.contentResolver,
             Settings.System.SCREEN_BRIGHTNESS_MODE,
             if (enabled) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
-            UserHandle.USER_CURRENT,
+            UserHandle.myUserId(),
         )
     }
 

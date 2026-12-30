@@ -18,11 +18,11 @@ class SettingsIO @Inject constructor(
     private val resolver get() = ctx.contentResolver
 
     fun read(key: String): String? =
-        Settings.System.getStringForUser(resolver, key, UserHandle.USER_CURRENT)
+        Settings.System.getStringForUser(resolver, key, UserHandle.myUserId())
 
     fun write(key: String, json: String) {
         runCatching {
-            Settings.System.putStringForUser(resolver, key, json, UserHandle.USER_CURRENT)
+            Settings.System.putStringForUser(resolver, key, json, UserHandle.myUserId())
         }
     }
 
