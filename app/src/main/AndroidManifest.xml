@@ -68,7 +68,17 @@
         <activity
             android:name=".app.SettingsActivity"
             android:exported="true"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+            android:permission="android.permission.WRITE_SECURE_SETTINGS"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <intent-filter>
+                <action android:name="com.android.settings.action.IA_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="com.android.settings.category"
+                android:value="com.android.settings.category.ia.apps" />
+            <meta-data android:name="com.android.settings.profile"
+                android:value="primary_profile_only" />
+        </activity>
 
         <activity
             android:name=".app.AppListsActivity"
