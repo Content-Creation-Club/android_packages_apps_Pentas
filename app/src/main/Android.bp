@@ -6,7 +6,10 @@ android_app {
     manifest: "AndroidManifest.xml",
     certificate: "platform",
     resource_dirs: ["res"],
-    srcs: ["java/**/*.kt", "window/freeform/ShortcutWindow.kt"],
+    srcs: ["java/**/*.kt"] + select(soong_config_variable("pentas", "moment"), {
+        true: ["window/moment/ShortcutWindow.kt"],
+        default: ["window/freeform/ShortcutWindow.kt"],
+    }),
     static_libs: [
         "androidx.core_core-ktx",
         "kotlin-stdlib",
