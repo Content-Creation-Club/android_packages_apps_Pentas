@@ -25,7 +25,7 @@ android_app {
         "androidx.lifecycle_lifecycle-runtime-compose",
         "kotlinx-coroutines-core",
         "SettingsLibDisplayUtils",
-        "charging-client",
+        "game-bypass-client",
         "touchfeature-client",
     ],
 
